@@ -7,6 +7,7 @@ import { openScreenerPro, initScreenerPro } from './screenerpro.ts';
 import { CHART_TYPES } from './charttypes.ts';
 import { canWidget, widgetItems, listWidgetItems, widgetsMenu } from './widgets.ts';
 import { initTour, startTour } from './tour.ts';
+import { armIntros, initIntros, intro, sideOpened } from './docflags.ts';
 import { autoCrashOn, installCrashReporter, openBugReport, setAutoCrash } from './bugreport.ts';
 import { TOOL_MAP } from './tools/index.ts';
 import type { Drawing } from './tools/types.ts';
@@ -198,6 +199,7 @@ const hooks: Hooks = {
     const l = p.layer;
     l.magnet = st.settings.magnet; l.keepDrawing = st.settings.keepDrawing;
     l.templates = templateFor;
+    l.color = store.get('drawingColor', l.color);
     l.onChange = () => {
       const sym = p.cfg.symbol;
       st.drawings[sym] = l.drawings; store.set('drawings', st.drawings);
@@ -645,7 +647,7 @@ function shareShot(c: HTMLCanvasElement) {
 function copyShot(c: HTMLCanvasElement) { c.toBlob(b => b && navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]).then(() => toast('Chart image copied'), () => toast('Clipboard not available'))) }
 initI18n();
 initPanelsUi(); initTablet();
-initTour();
+initTour(); initIntros();
 installErrorLog();
 installCrashReporter(() => ({ charts: panes.length, theme: st.settings.theme, lang: document.documentElement.lang, charts_info: panes.map(p => `${p.cfg.symbol} ${p.cfg.tf} ${p.cfg.type}`).join('; ') }));
 $('#diagRun').onclick = async () => {
@@ -712,6 +714,7 @@ $('#ranges').onclick = async e => {
 };
 $('#gotoBtn').onclick = () => openGoto();
 function openGoto() { $<HTMLDialogElement>('#gotoDlg').showModal() }
+document.querySelectorAll('form[data-prevent-submit]').forEach(form => form.addEventListener('submit', e => e.preventDefault()));
 $<HTMLFormElement>('#gotoForm').addEventListener('submit', e => {
   if ((e.submitter as HTMLButtonElement)?.value !== 'go') return;
   const v = $<HTMLInputElement>('#gotoIn').value; if (v) active().goTo(new Date(v).getTime() / 1000);
@@ -994,6 +997,7 @@ function showSide(name: string) {
   if (st.side === 'community') void renderCommunity();
   if (SHOW_AI && st.side === 'ai') void refreshAi();
   domSync(); syncShell();
+  if (st.side) sideOpened(st.side);
 }
 const phone = { get matches() { return uiMode() === 'phone' } };   // phones show the side page or the chart, never both (mode: src/phone/mode.ts)
 // Phones: the bottom bar keeps the five main pages; everything else (and the toolbar buttons hidden on a narrow screen) is under More / ☰.
@@ -1592,7 +1596,7 @@ initAccountsUI();   // accounts: loads the exchange testnet accounts in server m
 
 // ---------- boot ----------
 document.documentElement.dataset.theme = st.settings.theme;
-const side = st.side; st.side = ''; if (side && !phone.matches) showSide(side); else $('#body').classList.add('no-panel');   // a phone always opens on the chart
+const side = st.side; st.side = ''; if (side && !phone.matches) showSide(side); else $('#body').classList.add('no-panel'); armIntros();   // a phone always opens on the chart
 buildLayout();
 initSettingsUI();
 if (serverMode) {
@@ -1632,14 +1636,15 @@ $('#menuBtn').onclick = e => {
     ...(phone.matches ? [{ head: 'General' }] : []),
     { label: 'Settings', icon: '⚙', action: click('#settingsBtn') },
     { label: 'New tab', icon: '＋', action: click('#tabAdd') },
-    { label: 'Connections (live data)…', icon: '🔌', action: openConnections },
+    { label: 'Connections (live data)…', icon: '🔌', action: () => { intro('connections'); openConnections() } },
     { label: 'Community…', icon: '💬', action: () => { if (st.side !== 'community') showSide('community') } },
-    { label: 'Screener Pro…', icon: '📊', action: openScreenerPro },
+    { label: 'Screener Pro…', icon: '📊', action: () => { intro('screenerpro'); openScreenerPro() } },
     { label: 'Multi-monitor…', icon: '🖥', action: click('#monBtn') },
     { label: 'Report a bug…', icon: '🐞', action: () => openBugReport({ charts: panes.length, theme: st.settings.theme, lang: document.documentElement.lang, charts_info: panes.map(p => `${p.cfg.symbol} ${p.cfg.tf} ${p.cfg.type}`).join('; ') }) },
     { label: 'Send crash logs automatically', icon: '🛟', checked: autoCrashOn(), action: () => { setAutoCrash(!autoCrashOn()); toast(autoCrashOn() ? 'Crash logs will be sent automatically (they contain no passwords or keys)' : 'Automatic crash logs are off') } },
     ...(phone.matches ? [{ label: 'Server & notifications', icon: '🔔', action: click('#srvBtn') }] : []),
     { label: 'Feature tour', icon: '❓', action: startTour },
+    { label: 'Documentation', icon: '📖', action: () => void import('./docsui.ts').then(m => m.openDocs()) },
     { label: 'Licences', icon: 'ⓘ', action: () => { window.open('/licenses.html', '_blank') } },
     ...(canWidget ? [{ label: 'Desktop widgets…', icon: '🧩', action: () => void widgetsMenu(r.right - 220, r.bottom + 2, { sym: active().cfg.symbol, tf: active().cfg.tf }, sortedIds(lists).map(i => ({ id: i, name: lists[i].name }))) }] : []),
     { sep: true },

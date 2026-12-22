@@ -80,8 +80,8 @@ export const SHAPE_TOOLS: ToolDef[] = [
     handles: () => [], // freehand path: move as a whole
   },
   {
-    id: 'highlighter', name: 'Highlighter', icon: '▰', group: 'shapes', points: 0, defaults: { color: '#ffeb3b', width: 12 },
-    draw(r, d, P) { roundCaps(r, () => r.spline(P, { color: r.fill(d.style.color, 0.4) })) },
+    id: 'highlighter', name: 'Highlighter', icon: '▰', group: 'shapes', points: 0, defaults: { color: '#ffeb3b', width: 12, fillAlpha: 0.4 },
+    draw(r, d, P) { roundCaps(r, () => r.spline(P, { color: r.fill(d.style.color, d.style.fillAlpha) })) },
     handles: () => [],
   },
   {

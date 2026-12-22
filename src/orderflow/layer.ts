@@ -83,7 +83,12 @@ export class OrderFlow implements ISeriesPrimitive<Time> {
   }
   // ---------- ISeriesPrimitive ----------
   attached(p: { requestUpdate: () => void }) { this.requestUpdate = p.requestUpdate }
-  detached() { this.requestUpdate = () => {} }
+  detached() {
+    clearTimeout(this.raf); clearTimeout(this.paneTimer); clearTimeout(this.zoomTimer);
+    this.raf = this.paneTimer = this.zoomTimer = 0;
+    this.chart = this.series = this.cvdSeries = this.deltaSeries = null;
+    this.requestUpdate = () => {};
+  }
   paneViews() { return this.views }
   updateAllViews() {}
 
@@ -109,7 +114,12 @@ export class OrderFlow implements ISeriesPrimitive<Time> {
     this.panes();
   }
   /** Symbol or timeframe changed / chart destroyed. */
-  reset() { this.stopPrints(); this.stopBook(); this.stopPrints = this.stopBook = () => {}; this.fp = null; this.book = new BookHistory(HEAT_EVERY, HEAT_KEEP); this.heat = null; this.firstId = undefined; this.started = '' }
+  reset() {
+    this.detached();
+    this.fp = null; this.pending = []; this.loading = false;
+    this.stopPrints(); this.stopBook(); this.stopPrints = this.stopBook = () => {};
+    this.book = new BookHistory(HEAT_EVERY, HEAT_KEEP); this.heat = null; this.firstId = undefined; this.started = '';
+  }
 
   private started = '';
   private cfg() { return ofEffective(this.host.cfg(), this.host.type?.()) }
@@ -128,16 +138,20 @@ export class OrderFlow implements ISeriesPrimitive<Time> {
     this.fp = new Footprint(this.host.tfSec(), row);
     this.pending = [];
     let live = false;
-    const onPrints = (ps: Print[]) => { if (live) { this.fp!.add(ps); this.changed() } else this.pending.push(...ps) };
+    const footprint = this.fp;
+    const onPrints = (ps: Print[]) => {
+      if (this.fp !== footprint) return;
+      if (live) { footprint.add(ps); this.changed() } else this.pending.push(...ps);
+    };
     const loaded = ({ prints, firstId }: { prints: Print[]; firstId?: number }) => {
-      if (!this.fp || this.started !== want) return;
+      if (this.fp !== footprint || this.started !== want) return;
       this.firstId = firstId;
       const last = prints.at(-1)?.t ?? 0;
       this.fp.add([...prints, ...this.pending.filter(p => p.t > last)]);
       this.pending = []; live = true; this.loading = false;
       this.statusLine(); this.changed();
     };
-    const failed = (e: Error) => { live = true; this.loading = false; this.host.status(`Order flow history unavailable: ${e.message}`) };
+    const failed = (e: Error) => { if (this.fp !== footprint) return; live = true; this.loading = false; this.host.status(`Order flow history unavailable: ${e.message}`) };
     this.loading = true; this.host.status('Order flow: loading recent trades…');
     if (feed) {
       feed.onPrints.add(onPrints);
@@ -146,17 +160,19 @@ export class OrderFlow implements ISeriesPrimitive<Time> {
       return;
     }
     this.stopPrints = streamPrints(sym, onPrints);
-    if (heat) this.stopBook = streamBook(sym, b => this.onBook(b), 500);
-    fetchPrints(sym, 20, n => this.host.status(`Order flow: loading recent trades… ${n.toLocaleString()}`)).then(loaded, failed);
+    if (heat) this.stopBook = streamBook(sym, b => { if (this.fp === footprint) this.onBook(b) }, 500);
+    fetchPrints(sym, 20, n => { if (this.fp === footprint) this.host.status(`Order flow: loading recent trades… ${n.toLocaleString()}`) }).then(loaded, failed);
   }
   /** Fetch older trades (Binance only), extending the footprint back in time. */
   async loadMore(pages = 20) {
     if (!this.fp || this.loading || this.firstId == null) return;
+    const footprint = this.fp;
     this.loading = true;
     try {
-      const { prints, firstId } = await fetchPrints(this.host.symbol(), pages, n => this.host.status(`Order flow: loading older trades… ${n.toLocaleString()}`), this.firstId);
+      const { prints, firstId } = await fetchPrints(this.host.symbol(), pages, n => { if (this.fp === footprint) this.host.status(`Order flow: loading older trades… ${n.toLocaleString()}`) }, this.firstId);
+      if (this.fp !== footprint) return;
       this.firstId = firstId; this.fp.prepend(prints);
-    } finally { this.loading = false; this.statusLine(); this.changed() }
+    } finally { if (this.fp === footprint) { this.loading = false; this.statusLine(); this.changed() } }
   }
   private statusLine() {
     const rs = replayOn(this.host.symbol(), this.host.tf?.()) ? replayStatus() + ' · ' : '';

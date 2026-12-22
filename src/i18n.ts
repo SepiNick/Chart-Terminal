@@ -31,7 +31,7 @@ export const FA: Record<string, string> = {
   'Connect Telegram, email, a webhook or push so alerts reach you anywhere. This needs the app connected to your server.': 'تلگرام، ایمیل، وبهوک یا پوش را وصل کنید تا هشدارها همه‌جا به شما برسند. برنامه باید به سرورتان وصل باشد.',
   'Menu': 'منو', 'Settings, theme, language (English / فارسی), connections, screener, desktop widgets, licences and this tour.': 'تنظیمات، تم، زبان (English / فارسی)، اتصال‌ها، اسکرینر، ویجت‌های دسکتاپ، مجوزها و همین تور.',
   'You are ready': 'آماده‌اید', 'Start with the watchlist: pick a symbol, add an indicator, draw a line. Everything is saved automatically.': 'از واچ‌لیست شروع کنید: یک نماد انتخاب کنید، اندیکاتور اضافه کنید، خط بکشید. همه‌چیز خودکار ذخیره می‌شود.',
-  'Back': 'قبلی', 'Next': 'بعدی', 'Feature tour': 'تور امکانات', 'Licences': 'مجوزها',
+  'Back': 'قبلی', 'Next': 'بعدی', 'Feature tour': 'تور امکانات', 'Documentation': 'داکیومنت', 'Licences': 'مجوزها',
   // top bar
   'ƒx Indicators': 'ƒx اندیکاتورها', '⏰ Alert': '⏰ هشدار', '⏪ Replay': '⏪ بازپخش', '▦ Order flow': '▦ اردرفلو', 'Unnamed': 'بدون‌نام',
   'Symbol search (start typing on the chart)': 'جستجوی نماد (روی نمودار شروع به تایپ کنید)', 'Compare or add symbol': 'مقایسه یا افزودن نماد', 'All intervals': 'همه‌ی بازه‌ها',

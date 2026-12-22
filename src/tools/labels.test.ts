@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clipX, frameOf, labelAt, type Frame } from './labels.ts';
+import { clipRay, clipX, frameOf, labelAt, type Frame } from './labels.ts';
+
+test('extended dashed rays stop outside the pane, including vertical and reversed rays', () => {
+  assert.deepEqual(clipRay([5, 5], [6, 5], false, true, 100, 50), [[5, 5], [132, 5]]);
+  assert.deepEqual(clipRay([5, 5], [5, 4], true, true, 100, 50), [[5, 82], [5, -32]]);
+  assert.deepEqual(clipRay([500, 5], [499, 5], false, true, 100, 50), [[132, 5], [-32, 5]]);
+  assert.equal(clipRay([500, 5], [501, 5], false, true, 100, 50), null);
+  assert.equal(clipRay([-40, 5], [-40, 6], true, true, 100, 50), null);
+  assert.deepEqual(clipRay([4, 7], [4, 7], true, true, 100, 50), [[4, 7], [4, 7]]);
+});
 
 const line: Frame = { top: [[100, 200], [300, 100]], bottom: [[100, 200], [300, 100]] };   // a plain trend line rising to the right
 const channel: Frame = frameOf([[100, 300], [300, 200]], [[100, 200], [300, 100]]);   // two parallel edges, given in the "wrong" order

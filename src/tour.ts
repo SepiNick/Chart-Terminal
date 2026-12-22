@@ -56,7 +56,13 @@ export function startTour() {
   root.innerHTML = '<div class="tr-hl"></div><div class="tr-card" tabindex="-1"><b class="tr-t"></b><p class="tr-b"></p><div class="tr-n"></div><div class="tr-btns"><button data-a="skip" class="x">Skip</button><span class="grow"></span><button data-a="back">Back</button><button data-a="next" class="on">Next</button></div></div>';
   document.body.append(root);
   const hl = root.querySelector<HTMLElement>('.tr-hl')!, card = root.querySelector<HTMLElement>('.tr-card')!;
-  const end = () => { store.set('tourDone', true); root?.remove(); root = null; removeEventListener('keydown', key, true); removeEventListener('resize', place); if (phone()) bringPage('side') };
+  const end = () => {
+    store.set('tourDone', true);
+    // Skipping should leave the chart usable. Only a completed tour recommends the watchlist.
+    if (phone()) bringPage(i >= STEPS.length ? 'side' : 'chart');
+    root?.remove(); root = null;
+    removeEventListener('keydown', key, true); removeEventListener('resize', place);
+  };
   const place = () => {
     const s = STEPS[i], t = rectOf(s.sel);
     if (t) {

@@ -1,3 +1,4 @@
+import { setLineColor, setFillColor } from './tools/style.ts';
 // Drawing UI: left toolbar with group flyouts & favorites, floating toolbar, properties dialog, templates, context menu.
 import { ALL_TOOLS, CURSORS, GROUPS, TOOL_MAP, groupSections, type CursorMode } from './tools/index.ts';
 import type { Drawing, GroupId, Style, ToolDef } from './tools/types.ts';
@@ -24,6 +25,9 @@ export interface DrawUIHost {
   positionOrder(d: Drawing): void;      // send a Long/Short position drawing as a paper order with TP/SL
 }
 const isPosition = (d: Drawing) => d.type === 'long' || d.type === 'short';
+const isCandleTool = (d: Drawing) => d.type === 'barspattern' || d.type === 'ghostfeed';
+const fillLabel = (d: Drawing) => isPosition(d) ? 'Target color' : isCandleTool(d) ? 'Down candle color' : 'Fill color';
+const lineLabel = (d: Drawing) => isCandleTool(d) ? 'Up candle color' : d.style.levels ? 'All line colors' : 'Line color';
 
 const fav = new Set(store.get<string[]>('favTools', []));
 const lastInGroup = store.get<Record<string, string>>('lastTool', {});
@@ -31,6 +35,15 @@ const templates = store.get<Record<string, Record<string, Partial<Style>>>>('dra
 const defaults = store.get<Record<string, Partial<Style>>>('drawDefaults', {});
 export const templateFor = (type: string) => defaults[type];
 const saveTpl = () => { store.set('drawTemplates', templates); store.set('drawDefaults', defaults) };
+// Carry only the settings the user edited to the next drawing of this type.
+function rememberStyle(d: Drawing, keys: string[]) {
+  const next = defaults[d.type] ??= {};
+  for (const key of keys) {
+    if (!(key in d.style) || key === 'text' || key === 'lbl' || TOOL_MAP.get(d.type)?.props?.some(p => p.key === key && p.type === 'image')) continue;
+    next[key] = structuredClone(d.style[key]);
+  }
+  store.set('drawDefaults', defaults);
+}
 const tplOf = (s: Style): Partial<Style> => { const { text: _t, ...rest } = structuredClone(s); return rest };
 
 // ---------- left toolbar ----------
@@ -218,32 +231,51 @@ export function wireLeftToolbar(host: DrawUIHost) {
   $('#favBar').addEventListener('click', click);
   $('#tools').addEventListener('input', e => {
     const i = e.target as HTMLInputElement; if (i.id !== 'drawColor') return;
+    store.set('drawingColor', i.value);
     host.layers().forEach(l => (l.color = i.value));
     const l = host.layer();
-    if (l.selected.size) { l.selected.forEach(d => { d.style.color = i.value; d.style.textColor = i.value; d.style.fillColor = i.value }); l.onChange(); l.update() }
+    if (l.selected.size) {
+      l.selected.forEach(d => {
+        setLineColor(d, i.value);
+        d.style.textColor = i.value;
+        if (!isCandleTool(d)) d.style.fillColor = i.value;
+        rememberStyle(d, ['color', 'textColor', 'fillColor', 'levels']);
+      });
+      l.onChange(); l.update();
+    }
   });
 }
 let zoomOut = (_h: DrawUIHost) => {};
 export function setZoomOut(fn: (h: DrawUIHost) => void) { zoomOut = fn }
 
 // ---------- floating toolbar ----------
-const WIDTHS = [1, 2, 3, 4, 5, 6, 8, 10], DASHES = ['solid', 'dashed', 'dotted'] as const;
+const WIDTHS = [1, 2, 3, 4, 5, 6, 8, 10, 12], DASHES = ['solid', 'dashed', 'dotted'] as const;
 const floatCtx = new WeakMap<HTMLElement, { cell: HTMLElement; host: DrawUIHost; l: DrawingLayer }>();
 export function renderFloating(cell: HTMLElement, host: DrawUIHost, l: DrawingLayer) {
   let bar = cell.querySelector<HTMLElement>('.ftb');
+  if (bar?.dataset.editing) return; // replacing a live range or color input interrupts its drag
   if (!bar) {
     bar = document.createElement('div'); bar.className = 'ftb'; cell.append(bar);
     bar.addEventListener('mousedown', e => e.stopPropagation());
     bar.addEventListener('input', e => {
       const { l } = floatCtx.get(bar!)!, i = e.target as HTMLInputElement, k = i.dataset.k!;
       l.selected.forEach(d => {
-        if (k === 'color') { d.style.color = i.value; d.style.textColor = i.value }
-        else if (k === 'fill') { d.style.fillColor = i.value; if (!d.style.fillAlpha) d.style.fillAlpha = 0.2 }
-        else if (k === 'alpha') d.style.fillAlpha = +i.value;
+        if (k === 'color') { setLineColor(d, i.value); d.style.textColor = i.value }
+        else if (k === 'fill') setFillColor(d, i.value);
+        else if (k === 'alpha') { d.style.fillAlpha = +i.value; d.style.customOpacity = true }
         else if (k === 'width') d.style.width = +i.value;
         else if (k === 'dash') d.style.dash = i.value as Style['dash'];
+        else if (k === 'stopColor' && isPosition(d)) d.style.stopColor = i.value;
+        else return;
+        const keys = k === 'color' ? ['color', 'textColor', 'levels']
+          : k === 'fill' ? ['fillColor', 'fillAlpha', 'uniformFill', 'bgOn']
+          : k === 'alpha' ? ['fillAlpha', 'customOpacity'] : [k];
+        rememberStyle(d, keys);
       });
-      l.onChange(); l.update();
+      const alpha = bar!.querySelector<HTMLInputElement>('[data-k=alpha]');
+      if (k === 'fill' && alpha && l.primary) alpha.value = String(l.primary.style.fillAlpha);
+      bar!.dataset.editing = '1';
+      try { l.onChange(); l.update() } finally { delete bar!.dataset.editing }
     });
     bar.addEventListener('click', e => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('button'); if (!b) return;
@@ -270,8 +302,9 @@ export function renderFloating(cell: HTMLElement, host: DrawUIHost, l: DrawingLa
   if (!d) return;
   const def = TOOL_MAP.get(d.type);
   bar.innerHTML = `<button data-act="tpl" title="Template">▤</button>
-    <label title="Line color" class="sw"><input type="color" data-k="color" value="${esc(d.style.color)}"></label>
-    <label title="Fill color" class="sw fillsw"><input type="color" data-k="fill" value="${esc(d.style.fillColor)}"></label>
+    <label title="${lineLabel(d)}" class="sw"><input type="color" data-k="color" value="${esc(d.style.color)}"></label>
+    <label title="${fillLabel(d)}" class="sw fillsw"><input type="color" data-k="fill" value="${esc(d.style.fillColor)}"></label>
+    ${isPosition(d) ? `<label title="Stop color" class="sw"><input type="color" data-k="stopColor" value="${esc(d.style.stopColor ?? '#f23645')}"></label>` : ''}
     <input type="range" data-k="alpha" class="alpha" min="0" max="1" step="0.05" title="Fill opacity" value="${Math.min(1, Math.max(0, Number.isFinite(+d.style.fillAlpha) ? +d.style.fillAlpha : 0))}">
     <select data-k="width" title="Width">${WIDTHS.map(w => `<option ${w === d.style.width ? 'selected' : ''} value="${w}">${w}px</option>`).join('')}</select>
     <select data-k="dash" title="Style">${DASHES.map(s => `<option ${s === d.style.dash ? 'selected' : ''}>${s}</option>`).join('')}</select>
@@ -306,7 +339,13 @@ function textPanel(anchor: HTMLElement, d: Drawing, l: DrawingLayer, cell: HTMLE
   pop.style.top = `${br.bottom - cr.top + 6}px`; pop.style.left = `${Math.max(4, Math.min(br.left - cr.left, cr.width - 304))}px`;
   pop.addEventListener('mousedown', e => e.stopPropagation());
   pop.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') pop.remove() });
-  const apply = (patch: Record<string, unknown>) => { for (const x of l.selected) if (TOOL_MAP.get(x.type)?.frame) Object.assign(x.style, patch); l.onChange(); l.update() };
+  const apply = (patch: Record<string, unknown>) => {
+    for (const x of l.selected) if (TOOL_MAP.get(x.type)?.frame) {
+      Object.assign(x.style, patch);
+      if (!('lbl' in patch)) rememberStyle(x, Object.keys(patch));
+    }
+    l.onChange(); l.update();
+  };
   const text = pop.querySelector<HTMLTextAreaElement>('[data-t="text"]')!;
   text.addEventListener('input', () => apply({ lbl: text.value, lblH: (d.style.lblH as string) ?? 'center', lblV: (d.style.lblV as string) ?? 'top', lblSize: Number(d.style.lblSize) || 14, lblColor: typeof d.style.lblColor === 'string' ? d.style.lblColor : d.style.color }));
   pop.addEventListener('input', e => {
@@ -354,7 +393,7 @@ export function drawingMenu(x: number, y: number, d: Drawing, l: DrawingLayer, h
     { label: 'Settings…', icon: '⚙', action: () => openProps(d, l, host) },
     { label: 'Clone', icon: '⧉', hint: 'Ctrl+drag', action: () => cloneDrawings(l) },
     { label: 'Copy', hint: 'Ctrl+C', action: () => copyDrawings(l) },
-    { label: d.locked ? 'Unlock' : 'Lock', icon: '🔒', action: () => { sel.forEach(s => (s.locked = !d.locked)); l.onChange(); l.update() } },
+    { label: d.locked ? 'Unlock' : 'Lock', icon: '🔒', action: () => { const locked = !d.locked; sel.forEach(s => (s.locked = locked)); l.onChange(); l.update() } },
     { label: 'Hide', icon: '👁', action: () => { sel.forEach(s => (s.hidden = true)); l.select([]); l.onChange() } },
     ...(TOOL_MAP.get(d.type)?.priceAt ? [{ label: 'Add alert', icon: '⏰', action: () => host.alertOn(d) }] : []),
     ...(isPosition(d) ? [{ label: 'Place paper order (TP/SL)…', icon: '📤', action: () => host.positionOrder(d) }] : []),
@@ -407,9 +446,10 @@ export function openProps(d: Drawing, l: DrawingLayer, host: DrawUIHost, tab = '
   };
   const tabs: Record<string, () => string> = {
     style: () => [
-      field('color', 'Line color', 'color'), field('width', 'Line width', 'number', 'min="1" max="10"'),
+      field('color', lineLabel(d), 'color'), field('width', 'Line width', 'number', 'min="1" max="12"'),
       field('dash', 'Line style', JSON.stringify(DASHES)),
-      field('fillColor', 'Fill color', 'color'), field('fillAlpha', 'Fill opacity (0–1)', 'number', 'min="0" max="1" step="0.05"'),
+      field('fillColor', fillLabel(d), 'color'), field('fillAlpha', 'Fill opacity (0–1)', 'number', 'min="0" max="1" step="0.01"'),
+      d.style.levels ? field('uniformFill', 'Use one fill color', 'bool') : '',
       field('extendLeft', 'Extend left', 'bool'), field('extendRight', 'Extend right', 'bool'),
       ...(def?.props ?? []).map(p => field(p.key, p.label, p.type === 'select' ? JSON.stringify(p.options) : p.type === 'bool' || p.type === 'textarea' || p.type === 'image' ? p.type : p.type === 'color' ? 'color' : p.type === 'number' ? 'number' : 'text',
         p.type === 'number' ? `min="${p.min ?? ''}" max="${p.max ?? ''}" step="${p.step ?? 'any'}"` : '')),
@@ -433,10 +473,12 @@ export function openProps(d: Drawing, l: DrawingLayer, host: DrawUIHost, tab = '
     $$('#drawTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === cur));
     $('#drawForm').innerHTML = tabs[cur]();
   };
-  const apply = () => { l.update(); l.onChange() };
+  // Preview without creating a history snapshot and a sync write for every keystroke.
+  const apply = () => l.update();
   $('#drawTabs').onclick = e => { const t = (e.target as HTMLElement).dataset.tab; if (t) { cur = t; render() } };
-  $('#drawForm').oninput = async e => {
+  $('#drawForm').oninput = e => {
     const i = e.target as HTMLInputElement;
+    if ((i.type === 'number' || i.type === 'datetime-local') && (!i.value || !i.validity.valid)) return;
     if (i.dataset.lv) { const lv = d.style.levels![+i.dataset.lv]; const f = i.dataset.f as 'on' | 'v' | 'color'; (lv as unknown as Record<string, unknown>)[f] = f === 'on' ? i.checked : f === 'v' ? +i.value : i.value; return apply() }
     if (i.dataset.pt) {
       const p = d.pts[+i.dataset.pt];
@@ -446,12 +488,50 @@ export function openProps(d: Drawing, l: DrawingLayer, host: DrawUIHost, tab = '
     }
     if (i.dataset.vis) { const min = +$<HTMLSelectElement>('[data-vis=min]').value, max = +$<HTMLSelectElement>('[data-vis=max]').value; d.vis = min <= VIS_TFS[0].s && max >= VIS_TFS.at(-1)!.s ? undefined : { min, max: max >= VIS_TFS.at(-1)!.s ? 1e12 : max }; return apply() }
     const k = i.dataset.k; if (!k) return;
-    if (i.dataset.img && i.files?.[0]) { d.style[k] = await new Promise<string>(res => { const fr = new FileReader(); fr.onload = () => res(fr.result as string); fr.readAsDataURL(i.files![0]) }); return apply() }
+    if (i.dataset.img && i.files?.[0]) {
+      const save = dlg.querySelector<HTMLButtonElement>('button[value=ok]')!;
+      save.disabled = true;
+      const reader = new FileReader();
+      reader.onload = () => { if (dlg.open && !cancelled) { d.style[k] = reader.result as string; apply() } };
+      reader.onerror = () => toast('Could not read the image');
+      reader.onloadend = () => { save.disabled = false };
+      reader.readAsDataURL(i.files[0]);
+      return;
+    }
     d.style[k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? +i.value : i.value;
+    if (k === 'fillAlpha') d.style.customOpacity = true;
+    if (k === 'textColor') d.style.customTextColor = true;
+    if (k === 'fontSize') d.style.customFontSize = true;
+    if (k === 'color') {
+      setLineColor(d, i.value);
+      document.querySelectorAll<HTMLInputElement>('#drawForm [data-lv][data-f=color]').forEach(x => x.value = i.value);
+    }
+    if (k === 'fillColor') {
+      setFillColor(d, i.value);
+      $<HTMLInputElement>('#dp-fillAlpha').value = String(d.style.fillAlpha);
+      document.querySelectorAll<HTMLInputElement>('#dp-uniformFill,#dp-bgOn').forEach(x => x.checked = true);
+    }
     apply();
   };
   $('#drawForm').onclick = e => { const vp = (e.target as HTMLElement).dataset.vp; if (vp) { visibilityPreset(d, host.tf(), vp as 'only'); apply(); render() } };
-  $('#drawCancel').onclick = () => { Object.assign(d, structuredClone(before)); apply(); dlg.close() };
+  let cancelled = false, committed = false;
+  const rollback = () => {
+    if (committed || cancelled) return;
+    cancelled = true;
+    Object.assign(d, structuredClone(before)); d.vis = before.vis;
+    apply();
+  };
+  $('#drawCancel').onclick = () => { rollback(); dlg.close() };
+  dlg.oncancel = rollback;
+  // close is dispatched asynchronously. A previous edit may have closed and
+  // reopened this same dialog while the current image was still being read.
+  dlg.onclose = () => { if (!dlg.open) rollback() };
+  dlg.querySelector('form')!.onsubmit = () => {
+    committed = true;
+    const changed = Object.keys(d.style).filter(k => JSON.stringify(d.style[k]) !== JSON.stringify(before.style[k]));
+    if (changed.length) rememberStyle(d, changed);
+    l.onChange(); l.update();
+  };
   $('#drawTpl').onclick = () => templateMenu($('#drawTpl').getBoundingClientRect().left, $('#drawTpl').getBoundingClientRect().top - 120, d, l);
   render();
   dlg.showModal();

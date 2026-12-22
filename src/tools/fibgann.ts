@@ -1,7 +1,7 @@
 // Fibonacci and Gann tools beyond Fib retracement.
 import type { Drawing, Geo, PropDef, Pt, Renderer, ToolDef, XY } from './types.ts';
 import { FIB_LEVELS } from './basic.ts';
-import { dist, extSeg, far, lerp, mid, mkLevels, onLevels, pad, priceOn } from './lines.ts';
+import { channelPrice, dist, extSeg, far, lerp, mid, mkLevels, onLevels, pad, parallelRails } from './lines.ts';
 
 const LABELS: PropDef = { key: 'showLabels', label: 'Labels', type: 'bool', default: true };
 const ARC_LEVELS = mkLevels([0.236, 0.382, 0.5, 0.618, 0.786, 1], [1.618, 2.618]);
@@ -15,8 +15,8 @@ function hLevels(r: Renderer, d: Drawing, g: Geo, priceOf: (v: number) => number
   const lv = onLevels(d);
   lv.forEach((l, i) => {
     const y = g.y(priceOf(l.v));
-    if (i && d.style.fillAlpha > 0) r.rect([x0, g.y(priceOf(lv[i - 1].v))], [x1, y], { fill: r.fill(l.color), stroke: false, noHit: true });
-    r.hline(y, x0, x1, { color: l.color, width: 1 });
+    if (i && d.style.fillAlpha > 0) r.rect([x0, g.y(priceOf(lv[i - 1].v))], [x1, y], { fill: r.fill(d.style.uniformFill ? d.style.fillColor : l.color), stroke: false, noHit: true });
+    r.hline(y, x0, x1, { color: l.color });
     if (d.style.showLabels) r.text(`${fmtV(l.v)} (${g.fmt(priceOf(l.v))})`, [x0 + 2, y - 2], { size: 11, color: l.color, noHit: true });
   });
 }
@@ -25,7 +25,7 @@ function vLevels(r: Renderer, d: Drawing, g: Geo, l0: number, n: number) {
   for (const l of onLevels(d)) {
     if (!n && l.v) continue;
     const x = g.x(g.timeAt(l0 + l.v * n));
-    r.vline(x, { color: l.color, width: 1 });
+    r.vline(x, { color: l.color });
     if (d.style.showLabels) r.text(fmtV(l.v), [x + 3, 4], { size: 11, color: l.color, baseline: 'top', noHit: true });
   }
 }
@@ -34,8 +34,8 @@ function arcLevels(r: Renderer, d: Drawing, c: XY, rx: number, ry: number, a0: n
   const lv = onLevels(d);
   lv.forEach((l, i) => {
     const pts = arcPts(c, rx * l.v, ry * l.v, a0, a1);
-    if (i && d.style.fillAlpha > 0) r.poly([...pts, ...arcPts(c, rx * lv[i - 1].v, ry * lv[i - 1].v, a0, a1).reverse()], true, { fill: r.fill(l.color), stroke: false, noHit: true });
-    r.poly(pts, false, { color: l.color, width: 1 });
+    if (i && d.style.fillAlpha > 0) r.poly([...pts, ...arcPts(c, rx * lv[i - 1].v, ry * lv[i - 1].v, a0, a1).reverse()], true, { fill: r.fill(d.style.uniformFill ? d.style.fillColor : l.color), stroke: false, noHit: true });
+    r.poly(pts, false, { color: l.color });
     if (d.style.showLabels) r.text(fmtV(l.v), pts[32], { size: 11, color: l.color, noHit: true });
   });
 }
@@ -43,8 +43,8 @@ function arcLevels(r: Renderer, d: Drawing, c: XY, rx: number, ry: number, a0: n
 function fan(r: Renderer, d: Drawing, o: XY, ends: { e: XY; color: string; label: string }[]) {
   ends.forEach(({ e, color, label }, i) => {
     const dir: XY = [e[0] - o[0], e[1] - o[1]];
-    if (i && d.style.fillAlpha > 0) { const p = ends[i - 1].e; r.poly([o, far(o, dir), far(o, [p[0] - o[0], p[1] - o[1]])], true, { fill: r.fill(color), stroke: false, noHit: true }) }
-    r.ray(o, e, false, true, { color, width: 1 });
+    if (i && d.style.fillAlpha > 0) { const p = ends[i - 1].e; r.poly([o, far(o, dir), far(o, [p[0] - o[0], p[1] - o[1]])], true, { fill: r.fill(d.style.uniformFill ? d.style.fillColor : color), stroke: false, noHit: true }) }
+    r.ray(o, e, false, true, { color });
     if (d.style.showLabels) r.text(label, e, { size: 11, color, noHit: true });
   });
 }
@@ -52,16 +52,12 @@ function fan(r: Renderer, d: Drawing, o: XY, ends: { e: XY; color: string; label
 function grid(r: Renderer, d: Drawing, a: XY, b: XY, labels: boolean) {
   for (const l of onLevels(d)) {
     const y = a[1] + (b[1] - a[1]) * l.v, x = a[0] + (b[0] - a[0]) * l.v;
-    r.line([a[0], y], [b[0], y], { color: l.color, width: 1 });
-    r.line([x, a[1]], [x, b[1]], { color: l.color, width: 1 });
+    r.line([a[0], y], [b[0], y], { color: l.color });
+    r.line([x, a[1]], [x, b[1]], { color: l.color });
     if (labels) { r.text(fmtV(l.v), [Math.min(a[0], b[0]) - 3, y], { size: 10, color: l.color, align: 'right', baseline: 'middle', noHit: true }); r.text(fmtV(l.v), [x, Math.max(a[1], b[1]) + 3], { size: 10, color: l.color, align: 'center', baseline: 'top', noHit: true }) }
   }
 }
-function parallelOff(d: Drawing, g: Geo) {
-  const [a, b, c] = pad(d.pts, 3);
-  return { a, b, off: c.p - (priceOn(a, b, g.logical(c.t), g) ?? a.p) };
-}
-const dashed = (r: Renderer, pts: XY[]) => r.poly(pts, false, { dash: 'dashed', width: 1, color: '#787b86' });
+const dashed = (r: Renderer, pts: XY[]) => r.poly(pts, false, { dash: 'dashed' });
 
 function gannSquare(id: string, name: string, icon: string, fixed: boolean): ToolDef {
   return {
@@ -79,10 +75,10 @@ function gannSquare(id: string, name: string, icon: string, fixed: boolean): Too
       r.rect(a, b, { fill: false });
       grid(r, d, a, b, !!d.style.showLabels);
       if (d.style.showFans) for (const l of onLevels(d)) {
-        r.line(a, [b[0], a[1] + dy * l.v], { color: l.color, width: 1, noHit: true });
-        r.line(a, [a[0] + dx * l.v, b[1]], { color: l.color, width: 1, noHit: true });
+        r.line(a, [b[0], a[1] + dy * l.v], { color: l.color, noHit: true });
+        r.line(a, [a[0] + dx * l.v, b[1]], { color: l.color, noHit: true });
       }
-      if (d.style.showArcs) for (const l of onLevels(d)) if (l.v) r.poly(arcPts(a, dx * l.v, dy * l.v, 0, Math.PI / 2), false, { color: l.color, width: 1, noHit: true });
+      if (d.style.showArcs) for (const l of onLevels(d)) if (l.v) r.poly(arcPts(a, dx * l.v, dy * l.v, 0, Math.PI / 2), false, { color: l.color, noHit: true });
     },
   };
 }
@@ -104,16 +100,16 @@ export const FIB_GANN_TOOLS: ToolDef[] = [
     levels: FIB_LEVELS, defaults: { fillAlpha: 0.08 },
     props: [LABELS],
     draw(r, d, P, g) {
-      const { a, b, off } = parallelOff(d, g), [p0, p1] = pad(P, 2), lv = onLevels(d);
-      const seg = (v: number) => extSeg([p0[0], g.y(a.p + off * v)], [p1[0], g.y(b.p + off * v)], d.style.extendLeft, d.style.extendRight, g.W);
+      const [[p0, p1], [q0, q1]] = parallelRails(P), lv = onLevels(d);
+      const seg = (v: number) => extSeg(lerp(p0, q0, v), lerp(p1, q1, v), d.style.extendLeft, d.style.extendRight, g.W);
       lv.forEach((l, i) => {
         const [s, e] = seg(l.v);
-        if (i && d.style.fillAlpha > 0) { const [ps, pe] = seg(lv[i - 1].v); r.poly([ps, pe, e, s], true, { fill: r.fill(l.color), stroke: false, noHit: true }) }
-        r.line(s, e, { color: l.color, width: 1 });
-        if (d.style.showLabels) r.text(fmtV(l.v), [p0[0] - 3, g.y(a.p + off * l.v)], { size: 11, color: l.color, align: 'right', baseline: 'middle', noHit: true });
+        if (i && d.style.fillAlpha > 0) { const [ps, pe] = seg(lv[i - 1].v); r.poly([ps, pe, e, s], true, { fill: r.fill(d.style.uniformFill ? d.style.fillColor : l.color), stroke: false, noHit: true }) }
+        r.line(s, e, { color: l.color });
+        if (d.style.showLabels) { const [x, y] = lerp(p0, q0, l.v); r.text(fmtV(l.v), [x - 3, y], { size: 11, color: l.color, align: 'right', baseline: 'middle', noHit: true }) }
       });
     },
-    priceAt(d, t, g) { const { a, b, off } = parallelOff(d, g), p = priceOn(a, b, g.logical(t), g); return p == null ? null : p + Math.max(0, off) },
+    priceAt: channelPrice,
   },
   {
     id: 'fibtimezone', name: 'Fib time zone', icon: '⦀', group: 'fib', points: 2,
@@ -218,8 +214,8 @@ export const FIB_GANN_TOOLS: ToolDef[] = [
       if (d.style.fillAlpha > 0) lv.forEach((l, i) => {
         if (!i) return;
         const k0 = lv[i - 1].v, k1 = l.v, ya = a[1] + (b[1] - a[1]) * k0, yb = a[1] + (b[1] - a[1]) * k1;
-        r.rect([a[0], ya], [b[0], yb], { fill: r.fill(l.color), stroke: false, noHit: true });
-        r.rect([a[0] + (b[0] - a[0]) * k0, a[1]], [a[0] + (b[0] - a[0]) * k1, b[1]], { fill: r.fill(l.color), stroke: false, noHit: true });
+        r.rect([a[0], ya], [b[0], yb], { fill: r.fill(d.style.uniformFill ? d.style.fillColor : l.color), stroke: false, noHit: true });
+        r.rect([a[0] + (b[0] - a[0]) * k0, a[1]], [a[0] + (b[0] - a[0]) * k1, b[1]], { fill: r.fill(d.style.uniformFill ? d.style.fillColor : l.color), stroke: false, noHit: true });
       });
       grid(r, d, a, b, !!d.style.showLabels);
       if (d.style.showAngles) { r.line(a, b, { dash: 'dashed', width: 1 }); r.line([a[0], b[1]], [b[0], a[1]], { dash: 'dashed', width: 1 }) }

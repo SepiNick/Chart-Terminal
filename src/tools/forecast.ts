@@ -1,10 +1,10 @@
 // Forecasting, measurement and volume-based tools beyond Long/Short position.
 import type { Bar } from '../data.ts';
 import type { Drawing, Geo, Renderer, ToolDef, XY } from './types.ts';
-import { rgba } from './render.ts';
+
 import { anchoredVwap, volumeProfile } from './volume.ts';
 
-const UP = '#089981', DN = '#f23645', BLUE = '#2962ff';
+const UP = '#089981', DN = '#f23645';
 const pct = (from: number, to: number) => (from ? ((to - from) / from) * 100 : 0);
 const signed = (v: number, s: string) => (v >= 0 ? '+' : '') + s;
 const kmb = (v: number) => { const a = Math.abs(v); return a >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : a >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : a >= 1e3 ? `${(v / 1e3).toFixed(2)}K` : v.toFixed(2) };
@@ -20,10 +20,10 @@ function barsIn(g: Geo, t0: number, t1: number): Bar[] {
   const a = Math.round(g.logical(Math.min(t0, t1))), b = Math.round(g.logical(Math.max(t0, t1)));
   return g.bars.slice(Math.max(0, a), Math.max(0, Math.min(g.bars.length - 1, b) + 1));
 }
-function candle(r: Renderer, g: Geo, x: number, o: number, h: number, l: number, c: number) {
-  const col = c >= o ? UP : DN, w = Math.max(1, g.barWidth * 0.35), yo = g.y(o), yc = g.y(c);
-  r.line([x, g.y(h)], [x, g.y(l)], { color: col, width: 1, dash: 'solid' });
-  r.rect([x - w, yo], [x + w, Math.abs(yc - yo) < 1 ? yo + 1 : yc], { fill: rgba(col, 0.85), stroke: false });
+function candle(r: Renderer, d: Drawing, g: Geo, x: number, o: number, h: number, l: number, c: number) {
+  const col = c >= o ? d.style.color : d.style.fillColor, w = Math.max(1, g.barWidth * 0.35), yo = g.y(o), yc = g.y(c);
+  r.line([x, g.y(h)], [x, g.y(l)], { color: col });
+  r.rect([x - w, yo], [x + w, Math.abs(yc - yo) < 1 ? yo + 1 : yc], { fill: r.fill(col, d.style.fillAlpha), stroke: false });
 }
 /** Signed short-way sweep from angle a0 to a1, in (-π, π]. */
 const sweep = (a0: number, a1: number) => { let da = a1 - a0; while (da > Math.PI) da -= 2 * Math.PI; while (da <= -Math.PI) da += 2 * Math.PI; return da };
@@ -42,13 +42,13 @@ function drawProfile(r: Renderer, d: Drawing, g: Geo, bars: Bar[], xl: number, x
   if (!pr) return;
   const maxV = Math.max(...pr.total) || 1, wMax = Math.max(40, ((xr - xl) * num(s.widthPct, 30)) / 100);
   const yAt = (i: number) => g.y(pr.lo + i * pr.step);
-  r.rect([xl, yAt(pr.rows)], [Math.max(xr, xl + wMax), yAt(0)], { fill: r.fill(s.color, 0.05), stroke: false });
+  r.rect([xl, yAt(pr.rows)], [Math.max(xr, xl + wMax), yAt(0)], { fill: r.fill(), stroke: false });
   for (let i = 0; i < pr.rows; i++) {
     let y0 = yAt(i) - 0.5, y1 = yAt(i + 1) + 0.5;
     if (y0 - y1 < 1) { const m = (y0 + y1) / 2; y0 = m + 1; y1 = m - 1 }
     const a = i >= pr.vaLo && i <= pr.vaHi && s.showVA ? 0.7 : 0.3, wu = (pr.up[i] / maxV) * wMax, wd = (pr.down[i] / maxV) * wMax;
-    if (wu) r.rect([xl, y1], [xl + wu, y0], { fill: rgba(String(s.upColor), a), stroke: false, noHit: true });
-    if (wd) r.rect([xl + wu, y1], [xl + wu + wd, y0], { fill: rgba(String(s.downColor), a), stroke: false, noHit: true });
+    if (wu) r.rect([xl, y1], [xl + wu, y0], { fill: r.fill(String(s.upColor), a), stroke: false, noHit: true });
+    if (wd) r.rect([xl + wu, y1], [xl + wu + wd, y0], { fill: r.fill(String(s.downColor), a), stroke: false, noHit: true });
   }
   const pocY = g.y(pr.lo + (pr.poc + 0.5) * pr.step), pc = String(s.pocColor);
   r.hline(pocY, xl, Math.max(xr, xl + wMax), { color: pc, width: 2, dash: 'solid' });
@@ -70,20 +70,20 @@ function range(id: string, name: string, icon: string, price: boolean, time: boo
   return {
     id, name, icon, group: 'forecast', points: 2, defaults: { fillAlpha: 0.15, width: 1 },
     draw(r, d, P, g) {
-      const [a, b] = d.pts, c = (price ? b.p >= a.p : b.t >= a.t) ? BLUE : DN;
+      const [a, b] = d.pts, c = d.style.color;
       const [x0, x1, y0, y1] = [P[0][0], P[1][0], P[0][1], P[1][1]], mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-      r.rect(P[0], P[1], { fill: r.fill(c, d.style.fillAlpha), stroke: false });
+      r.rect(P[0], P[1], { fill: r.fill(), stroke: false });
       const lines: string[] = [];
       if (price) {
         const dp = b.p - a.p, dec = g.fmt(1).split('.')[1]?.length ?? 0, ticks = Math.round(dp * 10 ** dec);
-        r.hline(y0, Math.min(x0, x1), Math.max(x0, x1), { color: c, width: 1 }); r.hline(y1, Math.min(x0, x1), Math.max(x0, x1), { color: c, width: 1 });
-        r.line([mx, y0], [mx, y1], { color: c, width: 1, arrowEnd: y0 !== y1 });
+        r.hline(y0, Math.min(x0, x1), Math.max(x0, x1), { color: c }); r.hline(y1, Math.min(x0, x1), Math.max(x0, x1), { color: c });
+        r.line([mx, y0], [mx, y1], { color: c, arrowEnd: y0 !== y1 });
         lines.push(`${signed(dp, g.fmt(dp))} (${signed(dp, pct(a.p, b.p).toFixed(2))}%) ${signed(ticks, String(ticks))} ticks`);
       }
       if (time) {
         const bars = Math.round(g.logical(b.t) - g.logical(a.t)), vol = barsIn(g, a.t, b.t).reduce((s, x) => s + x.volume, 0);
-        r.line([x0, Math.min(y0, y1)], [x0, Math.max(y0, y1)], { color: c, width: 1 }); r.line([x1, Math.min(y0, y1)], [x1, Math.max(y0, y1)], { color: c, width: 1 });
-        r.line([x0, my], [x1, my], { color: c, width: 1, arrowEnd: x0 !== x1 });
+        r.line([x0, Math.min(y0, y1)], [x0, Math.max(y0, y1)], { color: c }); r.line([x1, Math.min(y0, y1)], [x1, Math.max(y0, y1)], { color: c });
+        r.line([x0, my], [x1, my], { color: c, arrowEnd: x0 !== x1 });
         lines.push(`${bars} bars, ${dur(b.t - a.t)}`, `Vol ${kmb(vol)}`);
       }
       const h = lines.length * 13.75 + 8, below = y1 >= y0;
@@ -112,6 +112,7 @@ export const FORECAST_TOOLS: ToolDef[] = [
   {
     // 3 clicks: source range start, source range end, paste location. Pasted bars are re-anchored so the
     // first pasted bar's open sits at the 3rd point's price, one bar per barWidth to the right.
+    defaults: { color: UP, fillColor: DN, fillAlpha: 0.85, width: 1 },
     id: 'barspattern', name: 'Bars pattern', icon: '⫼', group: 'forecast', points: 3,
     props: [
       { key: 'mode', label: 'Mode', type: 'select', options: ['HL bars', 'Line - close', 'Line - open', 'Line - high', 'Line - low'], default: 'HL bars' },
@@ -128,7 +129,7 @@ export const FORECAST_TOOLS: ToolDef[] = [
       const seq = d.style.flip ? src.slice().reverse().map(b => ({ ...b, open: b.close, close: b.open })) : src;
       const s = d.style.mirror ? -1 : 1, base = seq[0].open, tf = (v: number) => d.pts[2].p + s * (v - base);
       const x = (k: number) => P[2][0] + k * g.barWidth, mode = String(d.style.mode);
-      if (mode === 'HL bars') seq.forEach((b, k) => candle(r, g, x(k), tf(b.open), tf(b.high), tf(b.low), tf(b.close)));
+      if (mode === 'HL bars') seq.forEach((b, k) => candle(r, d, g, x(k), tf(b.open), tf(b.high), tf(b.low), tf(b.close)));
       else {
         const key = mode.split(' - ')[1] as 'close' | 'open' | 'high' | 'low';
         const pts = seq.map((b, k) => [x(k), g.y(tf(b[key]))] as XY);
@@ -139,6 +140,7 @@ export const FORECAST_TOOLS: ToolDef[] = [
   {
     // Freehand: the dragged path is bucketed per bar; each bucket becomes a candle (open = previous close,
     // close = last path price in the bar, high/low = extremes of the bucket).
+    defaults: { color: UP, fillColor: DN, fillAlpha: 0.85, width: 1 },
     id: 'ghostfeed', name: 'Ghost feed', icon: '👻', group: 'forecast', points: 0,
     draw(r, d, P, g) {
       if (r.selected) r.poly(P, false, { width: 1, dash: 'dotted', noHit: true });
@@ -147,7 +149,7 @@ export const FORECAST_TOOLS: ToolDef[] = [
       let prev: number | undefined;
       for (const [k, ps] of [...buckets].sort((a, b) => a[0] - b[0])) {
         const o = prev ?? ps[0], c = ps[ps.length - 1];
-        candle(r, g, g.x(g.timeAt(k)), o, Math.max(o, ...ps), Math.min(o, ...ps), c);
+        candle(r, d, g, g.x(g.timeAt(k)), o, Math.max(o, ...ps), Math.min(o, ...ps), c);
         prev = c;
       }
     },
@@ -208,12 +210,12 @@ export const FORECAST_TOOLS: ToolDef[] = [
     },
   },
   {
-    id: 'frvp', name: 'Fixed range volume profile', icon: '▤', group: 'forecast', points: 2, props: PROFILE_PROPS,
+    id: 'frvp', name: 'Fixed range volume profile', icon: '▤', group: 'forecast', points: 2, defaults: { fillAlpha: 0.05 }, props: PROFILE_PROPS,
     draw(r, d, P, g) { drawProfile(r, d, g, barsIn(g, d.pts[0].t, d.pts[1].t), Math.min(P[0][0], P[1][0]), Math.max(P[0][0], P[1][0])) },
   },
   {
     // Grows with new bars: range is always anchor → last bar.
-    id: 'avp', name: 'Anchored volume profile', icon: '▥', group: 'forecast', points: 1, props: PROFILE_PROPS,
+    id: 'avp', name: 'Anchored volume profile', icon: '▥', group: 'forecast', points: 1, defaults: { fillAlpha: 0.05 }, props: PROFILE_PROPS,
     draw(r, d, P, g) {
       dot(r, P[0], d.style.color);
       const last = g.bars.at(-1);

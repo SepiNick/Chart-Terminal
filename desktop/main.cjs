@@ -116,7 +116,14 @@ function createWindow(main = true, o = {}) {
   w.loadURL(origin + (o.path ?? ''));
   return w;
 }
-const showMain = () => { if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus() } };
+let serverReady = false, pendingShow = false, restoredPops = false;
+function showMain() {
+  if (quitting) return;
+  if (!serverReady) { pendingShow = true; return }
+  if (!win) createWindow();
+  else { if (win.isMinimized()) win.restore(); win.show(); win.focus() }
+  if (!restoredPops) { restoredPops = true; restorePops() }
+}
 // LAN discovery: the page polls ctDiscover(); the UDP listener runs only while it does (and stops itself when the polling stops).
 const lanFinder = require('./discovery.cjs').create();
 ipcMain.handle('ct:discover', e => { try { return sameOrigin(e.senderFrame?.url || '') ? lanFinder.list() : [] } catch { return [] } });
@@ -394,7 +401,8 @@ app.whenReady().then(async () => {
   try { await startServer() } catch (e) { dialog.showErrorBox('Chart Terminal', e.message); app.quit(); return }
   try { createTray() } catch (e) { console.error('No tray:', e.message) }   // some Linux desktops have none
   // "Start with Windows" starts hidden in the tray.
-  if (!(process.argv.includes('--hidden') && tray)) { createWindow(); restorePops() }
+  serverReady = true;
+  if (pendingShow || !process.argv.includes('--hidden') || !tray) showMain();
   restoreWidgets();   // widgets come back even when the app starts hidden in the tray
   for (const ev of ['display-removed', 'display-added', 'display-metrics-changed']) screen.on(ev, () => setTimeout(reflow, 400));
   app.on('activate', showMain);

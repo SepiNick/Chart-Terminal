@@ -5,6 +5,7 @@ import { equity } from '../trading.ts';
 import { journal, journalHost } from '../journalui.ts';
 import { card, cls, kpi, money } from '../journal/workspace.ts';
 import { esc, store } from '../store.ts';
+import { intro } from '../docflags.ts';
 import { STABLE, correlationMatrix, exposure, splitPair, stacks, type Leg } from './risk.ts';
 
 const cfg = store.get('riskCfg', { tf: '1h', lookback: 200, th: 0.7 });
@@ -36,6 +37,7 @@ function snapshot() {
 const legTable = (title: string, legs: Leg[], sub: string) => card(title, legs.length ? `<table class="jw-table small"><tr><th></th><th>Net</th><th>% equity</th><th>Gross</th><th>% equity</th></tr>${legs.map(l => `<tr><td>${esc(l.key)}</td><td class="${cls(l.net)}">${money(l.net)}</td><td class="${cls(l.net)}">${l.netPct.toFixed(1)}%</td><td>${money(l.gross, false)}</td><td>${l.grossPct.toFixed(1)}%</td></tr>`).join('')}</table>` : '<p class="muted">No open positions.</p>', sub);
 
 export function riskPage(main: HTMLElement) {
+  intro('risk');
   const s = snapshot(), e = exposure(s.pos, s.eq), my = ++tok;
   const noFx = s.pos.filter(p => p.fx == null).map(p => splitPair(p.sym).quote);
   main.innerHTML = `<div class="jw-toolbar"><h2>Portfolio risk</h2><span class="grow"></span>

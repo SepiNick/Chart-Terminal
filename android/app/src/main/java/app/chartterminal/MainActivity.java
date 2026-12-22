@@ -11,7 +11,7 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
     private boolean local;                    // current mode
     private String origin;                    // server origin in SERVER mode, null in LOCAL mode
     private volatile boolean trustedPage;     // main frame is on the asset origin or the saved server origin (read by the JS bridge thread)
-    private boolean clearHistory, failed;
+    private boolean clearHistory, failed, cornerPress;
 
     // ---------- pure helpers ----------
 
@@ -257,12 +257,22 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "CTNative");   // every method checks trustedPage
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
-        // Invisible hot corner: long-press opens the menu (Back on the first page does too).
-        View corner = new View(this);
-        corner.setOnLongClickListener(v -> { showMenu(); return true; });
+        // Observe the gesture on the WebView itself. An overlay here steals taps from the toolbar.
+        web.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                cornerPress = event.getX() >= v.getWidth() - 120 && event.getY() < 120;
+            } else if (event.getActionMasked() != MotionEvent.ACTION_MOVE) {
+                cornerPress = false;
+            }
+            return false;
+        });
+        web.setOnLongClickListener(v -> {
+            if (!cornerPress) return false;
+            showMenu();
+            return true;
+        });
         FrameLayout root = new FrameLayout(this);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
-        root.addView(corner, new FrameLayout.LayoutParams(120, 120, Gravity.TOP | Gravity.END));
         fitSystemBars(root);
         getWindow().getDecorView().setBackgroundColor(Color.parseColor("#131722"));
         setContentView(root);
@@ -352,12 +362,17 @@ public class MainActivity extends Activity {
         }
 
         @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-            if (r.isForMainFrame()) fail("Cannot load " + r.getUrl().getScheme() + "://" + r.getUrl().getHost() + ".");
+            if (!r.isForMainFrame() || !sameOrigin(r.getUrl(), base()) || failed) return;
+            if (e.getErrorCode() == ERROR_FAILED_SSL_HANDSHAKE) {
+                fail("Secure connection failed. Check the server certificate and the device clock.");
+                return;
+            }
+            fail("Cannot load " + r.getUrl().getScheme() + "://" + r.getUrl().getHost() + ".");
         }
 
         @Override public void onReceivedSslError(WebView v, SslErrorHandler h, android.net.http.SslError e) {
             h.cancel();                                         // certificate validation is never disabled
-            fail("The TLS certificate of " + origin + " is not trusted by this app. Use http:// on the home network or a publicly trusted certificate (see docs/android-apk.md).");
+            // This callback also covers subresources. Only the main-frame error may replace the page.
         }
 
         private void fail(String msg) {

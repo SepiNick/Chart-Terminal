@@ -40,10 +40,20 @@ function channel(r: Renderer, d: Drawing, g: Geo, a: [XY, XY], b: [XY, XY], midl
   if (midline) { const M = extSeg(mid(a[0], b[0]), mid(a[1], b[1]), l, rt, g.W); r.line(M[0], M[1], { dash: 'dashed', width: 1 }) }
 }
 
-/** Parallel channel geometry: base pts a,b and price offset of c from the base line. */
-function parOffset(d: Drawing, g: Geo) {
-  const [a, b, c] = pad(d.pts, 3);
-  return { a, b, off: c.p - (priceOn(a, b, g.logical(c.t), g) ?? a.p) };
+/** Translate in screen space so log scales and inverted axes keep both rails parallel. */
+export function parallelRails(P: XY[]): [[XY, XY], [XY, XY]] {
+  const [a, b, c] = pad(P, 3);
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const vertical = Math.abs(dx) < 0.001;
+  const x = vertical ? c[0] - a[0] : 0;
+  const y = vertical ? 0 : c[1] - a[1] - dy * ((c[0] - a[0]) / dx);
+  return [[a, b], [[a[0] + x, a[1] + y], [b[0] + x, b[1] + y]]];
+}
+export function channelPrice(d: Drawing, t: number, g: Geo) {
+  const [[a, b], [c]] = parallelRails(d.pts.map(p => [g.x(p.t), g.y(p.p)]));
+  if (Math.abs(b[0] - a[0]) < 0.001) return null;
+  const rise = (b[1] - a[1]) * ((g.x(t) - a[0]) / (b[0] - a[0]));
+  return Math.max(g.p(a[1] + rise), g.p(c[1] + rise));
 }
 
 /** Least-squares fit of closes over the bar range between the two anchors. */
@@ -77,7 +87,7 @@ function pitchfork(id: string, name: string, icon: string, ft: number, fp: numbe
       const sides = [...lv.map(l => ({ v: -l.v, color: l.color })).reverse(), { v: 0, color: d.style.color }, ...lv.map(l => ({ v: l.v, color: l.color }))];
       sides.forEach((s, i) => {
         const a = at(s.v);
-        if (i && d.style.fillAlpha > 0) { const b = at(sides[i - 1].v); r.poly([b, a, far(a, dir), far(b, dir)], true, { fill: r.fill(Math.abs(s.v) > Math.abs(sides[i - 1].v) ? s.color : sides[i - 1].color), stroke: false, noHit: true }) }
+        if (i && d.style.fillAlpha > 0) { const b = at(sides[i - 1].v); r.poly([b, a, far(a, dir), far(b, dir)], true, { fill: r.fill(d.style.uniformFill ? d.style.fillColor : Math.abs(s.v) > Math.abs(sides[i - 1].v) ? s.color : sides[i - 1].color), stroke: false, noHit: true }) }
         if (s.v) r.ray(a, [a[0] + dir[0], a[1] + dir[1]], d.style.extendLeft, true, { color: s.color });
       });
       r.ray(S, M, d.style.extendLeft, true);
@@ -123,11 +133,10 @@ export const LINE_TOOLS: ToolDef[] = [
     defaults: { fillAlpha: 0.08 },
     props: [{ key: 'midline', label: 'Middle line', type: 'bool', default: true }],
     draw(r, d, P, g) {
-      const { a, b, off } = parOffset(d, g), [p0, p1] = pad(P, 2);
-      channel(r, d, g, [p0, p1], [[p0[0], g.y(a.p + off)], [p1[0], g.y(b.p + off)]], !!d.style.midline);
+      channel(r, d, g, ...parallelRails(P), !!d.style.midline);
     },
-    frame(d, P, g) { const { a, b, off } = parOffset(d, g), [p0, p1] = pad(P, 2); return frameOf([p0, p1], [[p0[0], g.y(a.p + off)], [p1[0], g.y(b.p + off)]]) },
-    priceAt(d, t, g) { const { a, b, off } = parOffset(d, g), p = priceOn(a, b, g.logical(t), g); return p == null ? null : p + Math.max(0, off) },
+    frame(_d, P) { return frameOf(...parallelRails(P)) },
+    priceAt: channelPrice,
   },
   {
     id: 'regression', name: 'Regression trend', icon: '≈', group: 'lines', points: 2,

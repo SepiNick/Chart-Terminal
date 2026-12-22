@@ -454,7 +454,13 @@ html.fa #tour .tr-card{direction:rtl}
 .br-th .x{position:absolute;top:-6px;right:-6px;background:var(--panel);border:1px solid var(--line);border-radius:50%;width:20px;height:20px;padding:0;font-size:13px}
 
 .ftb input.alpha{width:56px;vertical-align:middle}
-@media (pointer:coarse){.ftb button,.ftb select{min-height:40px;min-width:40px}.ftb{max-width:calc(100% - 16px);overflow-x:auto}}
+@media (pointer:coarse){
+  .ftb{max-width:calc(100% - 16px);overflow-x:auto}
+  .ftb > *{flex-shrink:0}
+  .ftb button,.ftb select{min-height:40px;min-width:40px}
+  .ftb .sw{width:40px;height:40px}
+  .ftb .sw input{margin:0;min-width:40px}
+}
 /* community (src/social) */
 #s-community{padding:6px;gap:6px;overflow:auto}.cm-view{display:flex;flex-direction:column;gap:6px;min-width:0}#s-community h4{margin:8px 0 2px}
 .cm-compose{display:flex;flex-direction:column;gap:6px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}.cm-compose textarea,.cm-send textarea{width:100%;font:inherit;resize:vertical;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:4px;padding:6px}

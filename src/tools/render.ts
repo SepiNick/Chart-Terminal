@@ -1,4 +1,5 @@
 import type { Dash, FillOpts, Renderer, StrokeOpts, Style, TextOpts, XY } from './types.ts';
+import { clipRay } from './labels.ts';
 
 export interface HitShape { path: Path2D; filled: boolean }
 
@@ -9,7 +10,6 @@ export function rgba(hex: string, a: number): string {
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 }
 const DASH: Record<Dash, number[]> = { solid: [], dashed: [6, 4], dotted: [1.5, 3] };
-const FAR = 1e5;
 
 /** Canvas renderer that records a hit path for every primitive it paints. */
 export class RecordingRenderer implements Renderer {
@@ -43,10 +43,10 @@ export class RecordingRenderer implements Renderer {
     if (o.arrowStart) this.arrowHead(b, a, o);
   }
   ray(a: XY, b: XY, extendStart: boolean, extendEnd: boolean, o: StrokeOpts = {}) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, k = FAR / len;
-    const s: XY = extendStart ? [a[0] - dx * k, a[1] - dy * k] : a;
-    const e: XY = extendEnd ? [b[0] + dx * k, b[1] + dy * k] : b;
-    this.line(s, e, { ...o, arrowEnd: o.arrowEnd && !extendEnd, arrowStart: o.arrowStart && !extendStart });
+    const clipped = clipRay(a, b, extendStart, extendEnd, this.W, this.H);
+    if (!clipped) return;
+    const [s, e] = clipped;
+    this.line(s, e, { ...o, arrowEnd: o.arrowEnd && !extendEnd && e === b, arrowStart: o.arrowStart && !extendStart && s === a });
   }
   hline(y: number, x0 = 0, x1 = this.W, o: StrokeOpts = {}) { this.line([x0, y], [x1, y], o) }
   vline(x: number, o: StrokeOpts = {}) { this.line([x, 0], [x, this.H], o) }
@@ -96,16 +96,17 @@ export class RecordingRenderer implements Renderer {
     if (o.arrowEnd && !o.closed) this.arrowHead(pts[n - 2], pts[n - 1], o);
   }
   text(s: string, at: XY, o: TextOpts = {}): [number, number, number, number] {
-    const c = this.ctx, size = o.size ?? this.style.fontSize, pad = o.pad ?? (o.bg ? 4 : 0);
+    const c = this.ctx, size = this.style.customFontSize ? this.style.fontSize : o.size ?? this.style.fontSize, pad = o.pad ?? (o.bg ? 4 : 0);
     c.font = `${o.italic ?? this.style.italic ? 'italic ' : ''}${o.bold ?? this.style.bold ? 'bold ' : ''}${size}px system-ui, sans-serif`;
     const lines = s.split('\n'), lh = size * 1.25;
     const w = Math.max(...lines.map(l => c.measureText(l).width)) + pad * 2, h = lines.length * lh + pad * 2;
     const align = o.align ?? 'left', base = o.baseline ?? 'bottom';
-    const x0 = align === 'center' ? at[0] - w / 2 : align === 'right' || align === 'end' ? at[0] - w : at[0];
+    const left = align === 'center' ? at[0] - w / 2 : align === 'right' || align === 'end' ? at[0] - w : at[0];
+    const x0 = o.keepInPane ? Math.max(0, Math.min(this.W - w, left)) : left;
     const y0 = base === 'middle' ? at[1] - h / 2 : base === 'top' || base === 'hanging' ? at[1] : at[1] - h;
     if (o.bg) { c.fillStyle = o.bg; c.fillRect(x0, y0, w, h) }
     if (o.border) { c.strokeStyle = o.border; c.lineWidth = 1; c.strokeRect(x0, y0, w, h) }
-    c.fillStyle = o.color ?? this.style.textColor; c.textAlign = 'left'; c.textBaseline = 'top';
+    c.fillStyle = this.style.customTextColor ? this.style.textColor : o.color ?? this.style.textColor; c.textAlign = 'left'; c.textBaseline = 'top';
     lines.forEach((l, i) => c.fillText(l, x0 + pad, y0 + pad + i * lh + (lh - size) / 2));
     if (!o.noHit) { const p = new Path2D(); p.rect(x0, y0, w, h); this.hit(p, true) }
     return [x0, y0, w, h];

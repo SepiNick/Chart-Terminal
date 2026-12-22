@@ -7,6 +7,7 @@ import { nearestOHLC } from './tools/math.ts';
 import { logicalX } from './logicalx.ts';
 import { labelAt, type LabelH, type LabelV } from './tools/labels.ts';
 import { nextId, expandGroups, rectSelect, hitRadius, movable, moveGroup, lockAxis } from './tools/select.ts';
+import { BASE_STYLE, restoreOpacity, styleFor } from './tools/style.ts';
 
 export type { Drawing, Pt } from './tools/types.ts';
 export type Magnet = 'off' | 'weak' | 'strong';
@@ -14,17 +15,7 @@ type Target = Parameters<IPrimitivePaneRenderer['draw']>[0];
 interface Host { chart: IChartApi; series: ISeriesApi<SeriesType>; bars: () => Bar[]; tfSec: () => number; fmt: (p: number) => string }
 interface Hit { d: Drawing; handle: number }
 
-const BASE_STYLE: Style = {
-  color: '#2962ff', width: 2, dash: 'solid', fillColor: '#2962ff', fillAlpha: 0,
-  text: '', textColor: '#2962ff', fontSize: 13, bold: false, italic: false, extendLeft: false, extendRight: false,
-};
-/** Fresh style for a tool: base ← tool defaults ← tool props defaults ← user template ← chosen color. */
-export function styleFor(def: ToolDef, color: string, template?: Partial<Style>): Style {
-  const s: Style = { ...BASE_STYLE, color, fillColor: color, textColor: color, ...def.defaults };
-  for (const p of def.props ?? []) s[p.key] = p.default;
-  if (def.levels) s.levels = def.levels.map(l => ({ ...l }));
-  return { ...s, ...structuredClone(template ?? {}) };
-}
+export { styleFor };
 const isVisible = (d: Drawing, tfSec: number) => !d.hidden && (!d.vis || (tfSec >= d.vis.min && tfSec <= d.vis.max));
 
 /**
@@ -32,7 +23,19 @@ const isVisible = (d: Drawing, tfSec: number) => !d.hidden && (!d.vis || (tfSec 
  * this class owns creation, selection, dragging, hit-testing (via recorded paths) and cursor modes.
  */
 export class DrawingLayer implements ISeriesPrimitive<Time> {
-  drawings: Drawing[] = [];
+  private items: Drawing[] = [];
+  get drawings() { return this.items }
+  set drawings(items: Drawing[]) {
+    // Older versions ignored position styles and stored zero opacity.
+    for (const { type, style } of items) {
+      restoreOpacity(type, style);
+      if ((type !== 'long' && type !== 'short') || style.stopColor != null) continue;
+      style.stopColor = '#f23645';
+      if (!style.fillAlpha) style.fillAlpha = 0.2;
+      if (style.fillColor === BASE_STYLE.fillColor) style.fillColor = '#089981';
+    }
+    this.items = items;
+  }
   tool = 'cursor';                 // 'cursor' | 'zoom' | 'measure' | ToolDef id
   cursor: CursorMode = 'cross';
   keepDrawing = false;
@@ -60,13 +63,14 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
   private view: IPrimitivePaneView;
   private subs = new Map<HTMLElement, () => void>();   // indicator panes we draw into: pane element -> requestUpdate
   private baseMode: CrosshairMode;
+  private readonly events = new AbortController();
 
   constructor(private host: Host, private el: HTMLElement) {
     const renderer: IPrimitivePaneRenderer = { draw: t => this.render(t, 0) };
     this.view = { renderer: () => renderer, zOrder: () => 'top' };
     this.baseMode = host.chart.options().crosshair.mode;
     for (const ev of ['mousedown', 'mousemove', 'mouseup', 'dblclick', 'contextmenu', 'mouseleave'] as const)
-      el.addEventListener(ev, e => this.onMouse(e), true);
+      el.addEventListener(ev, e => this.onMouse(e), { capture: true, signal: this.events.signal });
     // Touch drives the same handlers; onMouse only stops the event when it takes over, otherwise the chart still pans/zooms.
     const kinds = { touchstart: 'mousedown', touchmove: 'mousemove', touchend: 'mouseup', touchcancel: 'mouseup' } as const;
     for (const ev of Object.keys(kinds) as (keyof typeof kinds)[])
@@ -75,12 +79,13 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         if (!t || (ev === 'touchstart' && e.touches.length > 1)) return;
         this.onMouse({ type: kinds[ev], button: 0, clientX: t.clientX, clientY: t.clientY, shiftKey: false, ctrlKey: false, altKey: false,
           stopPropagation: () => e.stopPropagation(), preventDefault: () => { if (e.cancelable) e.preventDefault() } } as unknown as MouseEvent);
-      }, { capture: true, passive: false });
-    addEventListener('drawings-repaint', () => this.update()); // e.g. an image finished loading
+      }, { capture: true, passive: false, signal: this.events.signal });
+    addEventListener('drawings-repaint', () => this.update(), { signal: this.events.signal });
   }
+  dispose() { this.events.abort(); this.subs.clear(); this.hits.clear() }
   attached({ requestUpdate }: { requestUpdate: () => void }) { this.requestUpdate = requestUpdate }
   paneViews() { return [this.view] }
-  update() { this.attachPanes(); this.requestUpdate(); this.subs.forEach(u => u()) }
+  update() { if (this.events.signal.aborted) return; this.attachPanes(); this.requestUpdate(); this.subs.forEach(u => u()) }
   /** Draw into every indicator pane too. Panes come and go (scripts re-render), so this runs on every update. */
   attachPanes() {
     const panes = this.host.chart.panes(), live = new Set<HTMLElement>();

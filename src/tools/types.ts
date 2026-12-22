@@ -39,6 +39,7 @@ export interface Geo {
 export interface StrokeOpts { color?: string; width?: number; dash?: Dash; arrowStart?: boolean; arrowEnd?: boolean; noHit?: boolean }
 export interface FillOpts { fill?: string | false; stroke?: string | false; width?: number; dash?: Dash; noHit?: boolean }
 export interface TextOpts {
+  keepInPane?: boolean;
   color?: string; size?: number; bold?: boolean; italic?: boolean;
   align?: CanvasTextAlign; baseline?: CanvasTextBaseline;
   bg?: string; border?: string; pad?: number; maxWidth?: number; noHit?: boolean;

@@ -287,7 +287,7 @@
   </div>
 </div>
 <dialog id="journalDlg" class="wide">
-  <form method="dialog" onsubmit="return false">
+  <form method="dialog" data-prevent-submit>
     <h3 id="jdTitle">Trade</h3>
     <div id="jdBody"></div>
     <div class="row wrap"><button type="button" id="jdShot" title="Attach a snapshot of the active chart">📷 Snapshot</button><button type="button" id="jdChart">Show on chart</button><button type="button" id="jdDelete" class="dn">Delete</button>
@@ -390,7 +390,7 @@
       <p class="hint muted al-span">Install the certificate on each phone once, then open one of the addresses above. Step-by-step guide (Persian): <code>docs/lan-setup.md</code> in the project folder.</p>
       <div class="row al-span"><span class="st" id="lanSt" aria-live="polite"></span></div>
     </form>
-    <form class="srv" id="sPy" onsubmit="return false">
+    <form class="srv" id="sPy" data-prevent-submit>
       <h4>Python (run your own code)</h4>
       <p class="hint muted al-span"><b>Warning:</b> Python code runs on this computer with the same rights as this program. It can read, change and delete your files and use the network; there is no sandbox. Turn it on only for code you wrote or trust. It can only be switched on from this computer.</p>
       <span class="lbl">Run Python code</span><div class="row wrap"><label><input type="checkbox" id="pyOn"> Enabled</label><span id="pyNote" class="muted"></span></div>
@@ -400,7 +400,7 @@
     </form>
   </div>
   <form method="dialog" class="row"><span class="grow"></span><button value="ok">Close</button></form>
-  <form class="srv" id="sDiag" onsubmit="return false">
+  <form class="srv" id="sDiag" data-prevent-submit>
     <h4>Diagnostics</h4>
     <p class="hint muted">When a chart stays empty or something breaks: collect a report with your browser, the server, a quick check of every data source and the latest errors. Keys, tokens, passwords, e-mail and IP addresses are removed. Nothing is sent anywhere; copy the text to where you ask for help.</p>
     <div class="row"><button type="button" id="diagRun">Collect report</button><button type="button" id="diagCopy" hidden>Copy</button><span class="st" id="diagSt" aria-live="polite"></span></div>

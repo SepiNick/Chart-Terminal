@@ -225,6 +225,7 @@ export class ChartPane {
   }
   private subscribe() {
     const onBar = (b: Bar) => {
+      if (this.dead) return;
       const last = this.bars.at(-1);
       if (!last || b.time < last.time) return;
       if (b.time === last.time) this.bars[this.bars.length - 1] = b; else this.bars.push(b);
@@ -252,10 +253,11 @@ export class ChartPane {
   }
   private dropSec() { this.secSubs.forEach(u => u()); this.secSubs = [] }
   /** Safe to call twice: a chart removed a second time throws "Object is disposed". */
-  destroy() { if (this.dead) return; this.dead = true; this.dropSec(); cancelAnimationFrame(this.olLoop); clearTimeout(this.scriptTimer); this.unsub(); this.of?.reset(); this.cmp.forEach(c => c.unsub()); this.loadTok++; this.loader.hide(); this.exitReplay(false); clearInterval(this.countdownTimer); try { this.chart?.remove() } catch { /* already gone */ } }
+  destroy() { if (this.dead) return; this.dead = true; this.layer?.dispose(); this.secBars.clear(); this.dropSec(); clearTimeout(this.ntTimer); cancelAnimationFrame(this.olLoop); clearTimeout(this.scriptTimer); this.unsub(); this.of?.reset(); this.cmp.forEach(c => c.unsub()); this.loadTok++; this.loader.hide(); this.exitReplay(false); clearInterval(this.countdownTimer); try { this.chart?.remove() } catch { /* already gone */ } }
 
   // ---------- build ----------
   build() {
+    if (this.dead) return;
     // Bar indices only mean the same thing if the bar series is the same kind.
     const keepRange = this.builtType === this.cfg.type ? this.chart?.timeScale().getVisibleLogicalRange() : null;
     const prevOwners = this.ownersSym === this.cfg.symbol ? this.owners : [];
@@ -265,6 +267,9 @@ export class ChartPane {
     this.cmp.forEach(c => c.unsub()); this.cmp = [];
     clearInterval(this.countdownTimer);
     cancelAnimationFrame(this.olLoop); this.olLoop = 0;   // the handle loop reads the chart: it must not run between remove() and the new chart
+    clearTimeout(this.ntTimer); clearTimeout(this.scriptTimer);
+    prevLayer?.dispose();
+    this.of?.detached();
     this.chart?.remove();
     const s = this.hooks.settings(), css = getComputedStyle(document.documentElement), c = (n: string) => css.getPropertyValue(n).trim();
     const tf = timeFormatters(s), bg = s.bgColor || c('--bg');
@@ -373,7 +378,7 @@ export class ChartPane {
 
   // ---------- panes: buttons, maximize/collapse, drawings that live in a pane ----------
   /** The chart's panes, or none: the mouse reaches the cell before the first build() and a rebuild disposes the old chart, so this must not throw. */
-  private livePanes() { try { return this.chart?.panes() ?? [] } catch { return [] } }
+  private livePanes() { if (this.dead) return []; try { return this.chart?.panes() ?? [] } catch { return [] } }
   paneAt(clientY: number) { return this.livePanes().findIndex(p => { const b = p.getHTMLElement()?.getBoundingClientRect(); return !!b && clientY >= b.top && clientY < b.bottom }) }
   paneLabels(): string[] {
     return this.livePanes().map((_, i) => {
@@ -597,6 +602,7 @@ export class ChartPane {
     this.scriptTimer = window.setTimeout(() => { if (!this.chart) return; this.renderScripts(); this.applyStretch(); this.layer.update(); this.tradeOverlay(); this.main.setData(this.withBarColors(toSeriesData(this.cfg.type, this.vb(), this.typeOpts())) as never) }, Math.max(0, wait));
   }
   refresh() {
+    if (this.dead) return;
     this.rerunScripts();
     if (isPriceBased(this.cfg.type) || ['volcandles', 'columns', 'hollow'].includes(this.cfg.type)) { this.setData(); return }
     const to = this.typeOpts();
@@ -794,7 +800,7 @@ export class ChartPane {
     return rows;
   }
   private async loadMore() {
-    if (this.loadingMore || this.noMore || this.replay || !this.bars.length) return;
+    if (this.dead || this.loadingMore || this.noMore || this.replay || !this.bars.length) return;
     this.loadingMore = true;
     const tok = this.loadTok;
     try {
@@ -827,6 +833,7 @@ export class ChartPane {
   }
   resetView() { this.chart.timeScale().resetTimeScale(); this.chart.timeScale().scrollToRealTime(); this.main.priceScale().setAutoScale(true) }
   syncCrosshair(time: number | null) {
+    if (this.dead || !this.chart || !this.main) return;
     const b = time == null ? undefined : this.disp.find(x => x.time === time);
     if (b) this.chart.setCrosshairPosition(b.close, b.time as UTCTimestamp, this.main); else this.chart.clearCrosshairPosition();
   }

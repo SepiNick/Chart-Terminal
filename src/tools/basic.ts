@@ -101,21 +101,21 @@ export const BASIC_TOOLS: ToolDef[] = [
       const [a, b] = d.style.reverse ? [d.pts[1], d.pts[0]] : d.pts;
       const x0 = d.style.extendLeft ? 0 : Math.min(P[0][0], P[1][0]), x1 = d.style.extendRight ? g.W : Math.max(P[0][0], P[1][0]);
       const lv = (d.style.levels ?? []).filter(l => l.on).sort((p, q) => p.v - q.v);
-      r.line(P[0], P[1], { dash: 'dashed', width: 1, color: '#787b86' });
+      r.line(P[0], P[1], { dash: 'dashed' });
       lv.forEach((l, i) => {
         const price = b.p + (a.p - b.p) * l.v, y = g.y(price);
-        if (i && d.style.fillAlpha > 0) { const yp = g.y(b.p + (a.p - b.p) * lv[i - 1].v); r.rect([x0, yp], [x1, y], { fill: r.fill(l.color), stroke: false, noHit: true }) }
-        r.hline(y, x0, x1, { color: l.color, width: 1 });
+        if (i && d.style.fillAlpha > 0) { const yp = g.y(b.p + (a.p - b.p) * lv[i - 1].v); r.rect([x0, yp], [x1, y], { fill: r.fill(d.style.uniformFill ? d.style.fillColor : l.color), stroke: false, noHit: true }) }
+        r.hline(y, x0, x1, { color: l.color });
         r.text(`${l.v}${d.style.showPrices ? ` (${g.fmt(price)})` : ''}`, [d.style.labelsLeft ? x0 + 2 : x1 - 2, y - 2], { size: 11, color: l.color, align: d.style.labelsLeft ? 'left' : 'right', noHit: true });
       });
     },
   },
   {
     id: 'text', name: 'Text', icon: 'T', group: 'annotations', points: 1, needsText: true,
-    defaults: { text: 'Text', fontSize: 14 },
+    defaults: { text: 'Text', fontSize: 14, fillAlpha: 0.2 },
     props: [{ key: 'bgOn', label: 'Background', type: 'bool', default: false }, { key: 'border', label: 'Border', type: 'bool', default: false }],
     draw(r, d, P) {
-      r.text(d.style.text, P[0], { bg: d.style.bgOn ? r.fill(d.style.fillColor, Math.max(d.style.fillAlpha, 0.2)) : undefined, border: d.style.border ? d.style.color : undefined, pad: d.style.bgOn || d.style.border ? 5 : 0, baseline: 'top' });
+      r.text(d.style.text, P[0], { bg: d.style.bgOn ? r.fill(d.style.fillColor, d.style.fillAlpha) : undefined, border: d.style.border ? d.style.color : undefined, pad: d.style.bgOn || d.style.border ? 5 : 0, baseline: 'top' });
     },
   },
   position('long', 'Long position', '⬆', 1),
@@ -139,7 +139,9 @@ export function sizeOf(d: Drawing, dir: 1 | -1 = d.type === 'short' ? -1 : 1) {
 function position(id: string, name: string, icon: string, dir: 1 | -1): ToolDef {
   return {
     id, name, icon, group: 'forecast', points: 2,
+    defaults: { color: '#787b86', fillColor: '#089981', fillAlpha: 0.2 },
     props: [
+      { key: 'stopColor', label: 'Stop color', type: 'color', default: '#f23645' },
       { key: 'account', label: 'Account size', type: 'number', default: 1000, min: 0 },
       { key: 'riskMode', label: 'Risk as', type: 'select', options: ['%', 'amount'], default: '%' },
       { key: 'riskPct', label: 'Risk (% or amount)', type: 'number', default: 1, min: 0, step: 0.1 },
@@ -156,9 +158,11 @@ function position(id: string, name: string, icon: string, dir: 1 | -1): ToolDef 
     draw(r, d, P, g) {
       if (P.length < 3) return;
       const [e, tp, sl] = d.pts, x0 = P[0][0], x1 = P[1][0];
-      r.rect([x0, P[0][1]], [x1, P[1][1]], { fill: r.fill('#089981', 0.2), stroke: false });
-      r.rect([x0, P[0][1]], [x1, P[2][1]], { fill: r.fill('#f23645', 0.2), stroke: false });
-      r.hline(P[0][1], Math.min(x0, x1), Math.max(x0, x1), { color: '#787b86', width: 1 });
+      const target = d.style.fillColor, stop = String(d.style.stopColor ?? '#f23645');
+      const alpha = d.style.fillAlpha;
+      r.rect([x0, P[0][1]], [x1, P[1][1]], { fill: r.fill(target, alpha), stroke: false });
+      r.rect([x0, P[0][1]], [x1, P[2][1]], { fill: r.fill(stop, alpha), stroke: false });
+      r.hline(P[0][1], Math.min(x0, x1), Math.max(x0, x1));
       // Outcome: walk bars after entry until TP or SL is touched.
       const i0 = Math.ceil(g.logical(e.t)), i1 = Math.floor(g.logical(tp.t));
       let hit: 'tp' | 'sl' | null = null, hitI = -1;
@@ -170,18 +174,25 @@ function position(id: string, name: string, icon: string, dir: 1 | -1): ToolDef 
       }
       if (hit) {
         const hx = g.x(g.bars[hitI].time), hy = g.y(hit === 'tp' ? tp.p : sl.p);
-        r.rect([x0, P[0][1]], [hx, hy], { fill: r.fill(hit === 'tp' ? '#089981' : '#f23645', 0.25), stroke: false, noHit: true });
+        r.rect([x0, P[0][1]], [hx, hy], { fill: r.fill(hit === 'tp' ? target : stop, Math.min(1, alpha * 1.25)), stroke: false, noHit: true });
       }
+      if (!r.selected || Math.max(x0, x1) < 0 || Math.min(x0, x1) > g.W) return;
       const z = sizeOf(d, dir), f = g.fmt, cx = (x0 + x1) / 2, num = (v: number) => v.toLocaleString(undefined, { maximumFractionDigits: 2 });
-      const qd = Number(d.style.lotStep) > 0 ? stepDecimals(Number(d.style.lotStep)) : Number(d.style.qtyPrec ?? 4);
-      r.label(`Target: ${f(tp.p)} (${Math.abs(pct(e.p, tp.p)).toFixed(2)}%) ${num(z.reward)}`, [cx, P[1][1] + (dir > 0 ? -11 : 11)], '#089981');
-      r.label(`Stop: ${f(sl.p)} (${Math.abs(pct(e.p, sl.p)).toFixed(2)}%) ${num(z.loss)}`, [cx, P[2][1] + (dir > 0 ? 11 : -11)], '#f23645');
+      const qd = Number(d.style.lotStep) > 0 ? stepDecimals(Number(d.style.lotStep)) : Math.max(0, Math.min(8, Number(d.style.qtyPrec ?? 4)));
+      r.label(`Target: ${f(tp.p)} (${Math.abs(pct(e.p, tp.p)).toFixed(2)}%) ${num(z.reward)}`, [cx, P[1][1] + (dir > 0 ? -11 : 11)], target, { keepInPane: true });
+      r.label(`Stop: ${f(sl.p)} (${Math.abs(pct(e.p, sl.p)).toFixed(2)}%) ${num(z.loss)}`, [cx, P[2][1] + (dir > 0 ? 11 : -11)], stop, { keepInPane: true });
       if (z.liq != null && Number(d.style.leverage) > 1) {
         const ly = g.y(z.liq);
         r.hline(ly, Math.min(x0, x1), Math.max(x0, x1), { color: '#ff9800', width: 1, dash: 'dashed', noHit: true });
         r.text(`Liq ≈ ${f(z.liq)}`, [Math.max(x0, x1) + 4, ly], { size: 11, color: '#ff9800', baseline: 'middle', noHit: true });
       }
       const lev = Number(d.style.leverage) || 1, warn = z.liqFirst ? ' ⚠ liquidation before stop' : z.overMargin ? ' ⚠ margin > account' : '';
+      if (g.W < 480) {
+        const result = hit === 'tp' ? '✔ ' : hit === 'sl' ? '✘ ' : '';
+        const compact = `${result}${dir > 0 ? 'Long' : 'Short'} ${f(e.p)} · R:R ${z.rr.toFixed(2)}\nQty ${z.qty.toFixed(qd)} · Margin ${num(z.margin)}`;
+        r.label(compact + (warn ? '\n' + warn.trim() : ''), [cx, P[0][1]], warn ? '#b26a00' : '#5d606b', { size: 10, keepInPane: true });
+        return;
+      }
       r.label(`${hit === 'tp' ? '✔ ' : hit === 'sl' ? '✘ ' : ''}${dir > 0 ? 'Long' : 'Short'} ${f(e.p)} · Qty ${z.qty.toFixed(qd)} · R:R ${z.rr.toFixed(2)}
 ` +
         `Notional ${num(z.notional)} · Margin ${num(z.margin)}${lev > 1 ? ` (${lev}x)` : ''}${z.liq != null && lev > 1 ? ` · Liq ${f(z.liq)}` : ''}${warn}`, [cx, P[0][1]], warn ? '#b26a00' : '#5d606b');

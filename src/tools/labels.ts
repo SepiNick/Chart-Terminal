@@ -12,6 +12,26 @@ const meanY = (s: [XY, XY]) => (s[0][1] + s[1][1]) / 2;
 /** Two edges, in either order, as a frame whose `top` is the one higher on the screen. */
 export const frameOf = (a: [XY, XY], b: [XY, XY]): Frame => (meanY(a) <= meanY(b) ? { top: a, bottom: b } : { top: b, bottom: a });
 
+/** Clip a segment or ray to the pane before canvas expands its dash pattern. */
+export function clipRay(a: XY, b: XY, start: boolean, end: boolean, w: number, h: number): [XY, XY] | null {
+  let lo = start ? -Infinity : 0, hi = end ? Infinity : 1;
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  if (!dx && !dy) return [a, b];
+  for (const [pos, delta, max] of [[a[0], dx, w], [a[1], dy, h]]) {
+    // Include a small margin for thick strokes and arrow heads near the edge.
+    if (!delta) {
+      if (pos < -32 || pos > max + 32) return null;
+      continue;
+    }
+    const p = (-32 - pos) / delta, q = (max + 32 - pos) / delta;
+    lo = Math.max(lo, Math.min(p, q));
+    hi = Math.min(hi, Math.max(p, q));
+    if (lo > hi) return null;
+  }
+  const at = (t: number): XY => [a[0] + t * dx, a[1] + t * dy];
+  return [lo === 0 ? a : at(lo), hi === 1 ? b : at(hi)];
+}
+
 /** The part of a segment inside 0..W horizontally (so "left" and "right" mean the visible ends), or null when it is entirely outside. */
 export function clipX(s: [XY, XY], W: number): [XY, XY] | null {
   const [a, b] = s, dx = b[0] - a[0];

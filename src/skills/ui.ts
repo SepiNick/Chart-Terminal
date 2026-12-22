@@ -3,6 +3,7 @@
 import { $, esc, store } from '../store.ts';
 import { SKILLS } from './index.ts';
 import { STANDALONE_WHY, isStandalone } from '../servers.ts';
+import { intro } from '../docflags.ts';
 import type { Ctx, Input, Result, Skill } from './types.ts';
 
 /** Skills that read /api (SEC filings, stock lists, breadth, treasury …): unavailable without a server. */
@@ -39,6 +40,9 @@ export function renderSkills() {
   const s = skill(), v = saved[s.id] ?? {};
   $<HTMLSelectElement>('#skPick').value = s.id;
   $('#skDesc').innerHTML = `${esc(s.desc)} <span title="Installed skill this comes from">· ${esc(s.from)}</span>`;
+  $('#skDesc').insertAdjacentHTML('beforeend', ' <button type="button" class="x dochelp" id="skDoc" title="Documentation" aria-label="Documentation">?</button>');
+  $('#skDoc').onclick = () => void import('../docsui.ts').then(m => m.openDocs('skill:' + s.id));
+  intro('skill:' + s.id);
   $('#skForm').innerHTML = s.inputs.map(i => field(i, v[i.key])).join('');
   $('#skOut').innerHTML = '';
 }

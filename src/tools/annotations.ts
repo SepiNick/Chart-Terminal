@@ -9,7 +9,7 @@ function measure(r: Renderer, s: string, size: number, bold: boolean, pad: numbe
 }
 /** Filled speech bubble centered at c with a tail to tip. */
 function bubble(r: Renderer, d: Drawing, tip: XY, c: XY) {
-  const s = d.style, bg = r.fill(s.fillColor, s.fillAlpha || 0.9);
+  const s = d.style, bg = r.fill(s.fillColor, s.fillAlpha);
   const dx = tip[0] - c[0], dy = tip[1] - c[1], len = Math.hypot(dx, dy) || 1, nx = (-dy / len) * 8, ny = (dx / len) * 8;
   if (len > 1) r.poly([tip, [c[0] + nx, c[1] + ny], [c[0] - nx, c[1] - ny]], true, { fill: bg, stroke: false });
   r.text(s.text || ' ', c, { align: 'center', baseline: 'middle', bg, pad: 8 });
@@ -22,11 +22,11 @@ const NOTE_STYLE: Partial<Style> = { text: 'Note', fillColor: '#ffffff', fillAlp
 function textTool(id: string, name: string, icon: string, screenAnchored: boolean): ToolDef {
   return {
     id, name, icon, group: 'annotations', points: 1, needsText: true, screenAnchored,
-    defaults: { text: 'Text', fontSize: 14 },
+    defaults: { text: 'Text', fontSize: 14, fillAlpha: 0.2 },
     props: [{ key: 'bgOn', label: 'Background', type: 'bool', default: false }, { key: 'border', label: 'Border', type: 'bool', default: false }],
     draw(r, d, P) {
       const s = d.style;
-      r.text(s.text || ' ', P[0], { bg: s.bgOn ? r.fill(s.fillColor, Math.max(s.fillAlpha, 0.2)) : undefined, border: s.border ? s.color : undefined, pad: s.bgOn || s.border ? 5 : 0, baseline: 'top' });
+      r.text(s.text || ' ', P[0], { bg: s.bgOn ? r.fill(s.fillColor, s.fillAlpha) : undefined, border: s.border ? s.color : undefined, pad: s.bgOn || s.border ? 5 : 0, baseline: 'top' });
     },
   };
 }
@@ -69,12 +69,12 @@ export const ANNOTATION_TOOLS: ToolDef[] = [
   {
     // Price pill at the anchor, connector line, text box at the 2nd point.
     id: 'pricenote', name: 'Price note', icon: '🏷', group: 'annotations', points: 2, needsText: true,
-    defaults: { text: 'Price note', width: 1 },
+    defaults: { text: 'Price note', width: 1, fillAlpha: 0.15 },
     draw(r, d, P, g) {
       r.line(P[0], P[1]);
       r.ellipse(P[0], 3, 3, 0, { fill: d.style.color, stroke: false });
       r.label(g.fmt(d.pts[0].p), [P[0][0], P[0][1] + (P[1][1] < P[0][1] ? 14 : -14)], d.style.color);
-      r.text(d.style.text || ' ', P[1], { align: 'center', baseline: P[1][1] < P[0][1] ? 'bottom' : 'top', bg: r.fill(d.style.fillColor, Math.max(d.style.fillAlpha, 0.15)), border: d.style.color, pad: 6 });
+      r.text(d.style.text || ' ', P[1], { align: 'center', baseline: P[1][1] < P[0][1] ? 'bottom' : 'top', bg: r.fill(d.style.fillColor, d.style.fillAlpha), border: d.style.color, pad: 6 });
     },
   },
   {
