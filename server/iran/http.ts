@@ -2,9 +2,10 @@
 // last good copy when the source is down, and a polite gap between requests to the same host.
 // None of these sources has an official, documented, stable public API for charts, so every call is defensive and
 // every base URL can be redirected with an environment variable (CT_NOBITEX_BASE, CT_TGJU_BASE, CT_TSE_BASE).
+import { publicMarketFetch } from '../public-market-data.ts';
 
 export const deps = {
-  fetch: (url: string, init?: RequestInit): Promise<Response> => fetch(url, init),
+  fetch: publicMarketFetch,
   now: () => Date.now(),
   sleep: (ms: number) => new Promise<void>(r => setTimeout(r, ms)),
 };

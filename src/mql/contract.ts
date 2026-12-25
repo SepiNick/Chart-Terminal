@@ -3,6 +3,15 @@
 import type { Bar } from '../data.ts';
 
 export type Dialect = 'mql4' | 'mql5';
+export type MqlKind = 'expert' | 'indicator' | 'script';
+
+export function mqlProgramKind(names: ReadonlySet<string>, props: Record<string, unknown>, dialect: Dialect): MqlKind {
+  if (names.has('OnCalculate') || props.indicator_chart_window || props.indicator_separate_window || props.indicator_buffers != null) return 'indicator';
+  if (names.has('OnTick') || (names.has('OnTimer') && !names.has('OnStart'))) return 'expert';
+  if (names.has('OnStart')) return 'script';
+  if (dialect === 'mql4' && names.has('start')) return props.show_inputs || props.script_show_inputs ? 'script' : 'expert';
+  return 'script';
+}
 
 /**
  * Compiled program. The compiler emits the BODY of a JS function with signature
@@ -20,7 +29,7 @@ export interface CompiledProgram {
 type Handler = 'OnInit' | 'OnDeinit' | 'OnTick' | 'OnCalculate' | 'OnStart' | 'OnTimer' | 'OnTrade' | 'OnTradeTransaction' | 'OnChartEvent' | 'OnTester' | 'OnBookEvent' | 'init' | 'deinit' | 'start';
 interface InputDef { name: string; type: string; def: unknown; comment?: string; group?: string; options?: { name: string; value: number }[] }
 
-export interface CompileResult { ok: boolean; js?: string; errors: Diagnostic[]; warnings: Diagnostic[]; dialect: Dialect }
+export interface CompileResult { ok: boolean; js?: string; errors: Diagnostic[]; warnings: Diagnostic[]; dialect: Dialect; kind?: MqlKind }
 export interface Diagnostic { file: string; line: number; col: number; msg: string }
 
 /**

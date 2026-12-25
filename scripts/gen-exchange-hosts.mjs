@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(root, 'android/app/src/main/java/app/chartterminal/ExchangeHosts.java');
+const WORKER_OUT = join(root, 'market-data-worker/exchange-hosts.json');
 
 // Curated: hosts ccxt reaches through templates/options or that the app needs beyond urls.api.
 const EXTRA = [
@@ -51,6 +52,7 @@ for (const id of ccxt.exchanges) {
   for (const s of acc) { const h = hostOf(s); if (h) found.add(h); }
 }
 const hosts = [...found].filter((h) => hostOf('https://' + h) && !EXCLUDE.has(h)).sort();
+const workerHosts = JSON.stringify(hosts, null, 2) + '\n';
 
 const src = `package app.chartterminal;
 
@@ -69,8 +71,10 @@ ${hosts.map((h) => `        "${h}",`).join('\n')}
 if (process.argv.includes('--check')) {
   const cur = readFileSync(OUT, 'utf8');
   if (cur !== src) { console.error('ExchangeHosts.java is stale; run node scripts/gen-exchange-hosts.mjs'); process.exit(1); }
+  if (readFileSync(WORKER_OUT, 'utf8') !== workerHosts) { console.error('Worker exchange hosts are stale; run node scripts/gen-exchange-hosts.mjs'); process.exit(1); }
   console.log(`ExchangeHosts.java up to date (${hosts.length} hosts)`);
 } else {
   writeFileSync(OUT, src);
+  writeFileSync(WORKER_OUT, workerHosts);
   console.log(`wrote ${hosts.length} hosts`);
 }

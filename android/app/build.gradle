@@ -1,5 +1,7 @@
 plugins { id "com.android.application" }
 
+def marketDataUrl = System.getenv('VITE_MARKET_DATA_URL')
+def marketDataHost = marketDataUrl ? new URI(marketDataUrl).host : ''
 def ksProps = new Properties()
 def ksFile = rootProject.file("keystore.properties")
 if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
@@ -9,12 +11,13 @@ android {
     compileSdk 35
     buildFeatures { buildConfig true }
     defaultConfig {
+        buildConfigField "String", "MARKET_DATA_HOST", '"' + (marketDataHost ?: '') + '"'
         buildConfigField "String", "BUG_REPORT_HOST", "\"${project.findProperty('bugReportHost') ?: ''}\""
         applicationId "app.chartterminal"
         minSdk 24
         targetSdk 35
-        versionCode 13
-        versionName "0.1.11"
+        versionCode 14
+        versionName "0.1.12"
     }
     signingConfigs {
         release {

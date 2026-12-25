@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "http-parser-js": "0.5.10",
+    "ws": "8.22.0"
+  }
+}

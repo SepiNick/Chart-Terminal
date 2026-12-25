@@ -2,6 +2,7 @@
 // Unofficial and for personal use; quotes may be delayed. Symbols: FX:EURUSD, FX:XAUUSD, FX:US500, FX:AAPL …
 import { tfSeconds } from '../src/data.ts';
 import type { Bar } from '../src/data.ts';
+import { publicMarketFetch } from './public-market-data.ts';
 
 const MAJORS = ['EUR', 'USD', 'GBP', 'JPY', 'CHF', 'AUD', 'NZD', 'CAD'];
 const EXOTICS = ['SEK', 'NOK', 'DKK', 'PLN', 'HUF', 'CZK', 'TRY', 'ZAR', 'MXN', 'SGD', 'HKD', 'CNY', 'INR', 'BRL', 'THB', 'ILS', 'AED', 'SAR', 'KRW', 'RUB', 'IDR', 'MYR', 'PHP', 'VND', 'TWD', 'CLP', 'COP', 'ARS', 'PEN', 'EGP', 'NGN', 'KES', 'PKR', 'BDT', 'UAH', 'KZT', 'QAR', 'KWD', 'RON', 'BGN', 'ISK', 'MAD', 'LKR'];
@@ -58,7 +59,7 @@ export async function yahooBars(sym: string, tf: string, until?: number, limit =
   const start = Math.max(end - span, Math.floor(Date.now() / 1000) - nb.maxDays * 86400 + 3600);
   if (start >= end) return { bars: [], base: nb.base };
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t)}?interval=${nb.interval}&period1=${start}&period2=${end}&includePrePost=false`;
-  const r = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } });
+  const r = await publicMarketFetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } });
   const j = await r.json() as { chart: { result?: { timestamp?: number[]; indicators: { quote: { open: number[]; high: number[]; low: number[]; close: number[]; volume: number[] }[] } }[]; error?: { description: string } } };
   if (!r.ok || j.chart.error) throw Error(j.chart.error?.description ?? `Yahoo ${r.status}`);
   const res = j.chart.result?.[0], q = res?.indicators.quote[0];
@@ -77,7 +78,7 @@ export async function yahooDividends(sym: string, years = 12): Promise<{ date: s
   const t = yahooTicker(sym); if (!t) throw Error(`Unknown symbol FX:${sym}`);
   const c = divCache.get(t); if (c && Date.now() - c.at < 12 * 3600_000) return c.data;
   const end = Math.floor(Date.now() / 1000), start = end - years * 366 * 86400;
-  const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t)}?interval=1mo&period1=${start}&period2=${end}&events=div`, { headers: { 'user-agent': 'Mozilla/5.0' } });
+  const r = await publicMarketFetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(t)}?interval=1mo&period1=${start}&period2=${end}&events=div`, { headers: { 'user-agent': 'Mozilla/5.0' } });
   const j = await r.json() as { chart: { result?: { events?: { dividends?: Record<string, { amount: number; date: number }> } }[]; error?: { description: string } } };
   if (!r.ok || j.chart.error) throw Error(j.chart.error?.description ?? `Yahoo ${r.status}`);
   const data = Object.values(j.chart.result?.[0]?.events?.dividends ?? {}).filter(d => Number.isFinite(d.amount) && d.amount > 0).map(d => ({ date: new Date(d.date * 1000).toISOString().slice(0, 10), dividend: d.amount })).sort((a, b) => (a.date < b.date ? -1 : 1));

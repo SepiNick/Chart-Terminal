@@ -1548,7 +1548,7 @@ initScreenerPro({
   watchlists: () => Object.entries(lists).map(([id, l]) => ({ id, name: l.name, syms: l.syms.filter(x => !isSection(x)) })),
   openClassic: () => $('#rail [data-side="screener"]')?.click(),
 });
-initPineUI({ active, panes: () => panes, applyCfg, showTab: showBottom });
+initPineUI({ active, panes: () => panes, activate: hooks.onActivate, applyCfg, showTab: showBottom });
 initPyUI({ active, panes: () => panes, applyCfg, showTab: showBottom });
 initTesterUI({ paper: (p, side, qty) => { const px = pxOf(p.cfg.symbol); if (px) { journalSource('Forward test'); submit({ sym: p.cfg.symbol, side, type: 'market', qty }, px, p, paper); journalSource('') } }, watchlist: () => watchSyms() });
 initJournal({

@@ -11,6 +11,7 @@ import { route, bad, HttpError } from './core/http.ts';
 import { isPublic } from './core/mode.ts';
 import * as cx from './ccxt.ts';
 import { normFunding, normFundingHist, normLiq, normOI, normRatio, type Liq } from '../src/derivs/model.ts';
+import { relayExchangeData, relaySupportsExchangeStreams } from '../src/exchange-relay.ts';
 
 type Ex = Record<string, unknown> & { has: Record<string, unknown>; loadMarkets: () => Promise<unknown>; market: (s: string) => { id: string } };
 type Call = (...a: unknown[]) => Promise<unknown>;
@@ -21,13 +22,22 @@ const rest = new Map<string, Ex>(), pro = new Map<string, Ex>();
 export const deps = {
   rest(id: string): Ex {
     let x = rest.get(id);
-    if (!x) { x = new (ccxtLib() as unknown as Record<string, new (o: object) => Ex>)[id]({ enableRateLimit: true, timeout: 15000 }); rest.set(id, x) }
+    if (!x) {
+      x = new (ccxtLib() as unknown as Record<string, new (o: object) => Ex>)[id]({ enableRateLimit: true, timeout: 15000 });
+      relayExchangeData(id, x, process.env.CT_MARKET_DATA_URL);
+      rest.set(id, x);
+    }
     return x;
   },
   pro(id: string): Ex | null {
+    if (!relaySupportsExchangeStreams(id, process.env.CT_MARKET_DATA_URL)) return null;
     const P = (ccxtLib().pro as unknown as Record<string, (new (o: object) => Ex) | undefined>)[id]; if (!P) return null;
     let x = pro.get(id);
-    if (!x) { x = new P({ enableRateLimit: true }); pro.set(id, x) }
+    if (!x) {
+      x = new P({ enableRateLimit: true });
+      relayExchangeData(id, x, process.env.CT_MARKET_DATA_URL);
+      pro.set(id, x);
+    }
     return x;
   },
   gapMs: 250,

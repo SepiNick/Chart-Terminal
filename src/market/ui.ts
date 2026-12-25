@@ -2,6 +2,7 @@
 // market movers, economic calendar (also on the charts) and news; plus the watchlist's symbol details (technical
 // rating, seasonals, news). Keyless sources only: exchanges, DexScreener, CoinGecko, ForexFactory, RSS (server/marketdata.ts).
 import { fetch24h, fetchBars, fetchExchanges, isRemote, serverJson, splitSym, type Bar, type Ticker24 } from '../data.ts';
+import { binanceApi } from '../binance-data.ts';
 import { $, calcPrec, esc, fmtVol, store } from '../store.ts';
 import { STANDALONE_WHY, isStandalone } from '../servers.ts';
 import { movers, seasonals, squarify, technicalRating, type Rating } from './analysis.ts';
@@ -68,7 +69,7 @@ const lastOf = (s: (number | null)[]) => s.at(-1) ?? null;
 /** 300 daily bars (SMA 200 and the rating need no more): one request for Binance, the usual path elsewhere. */
 async function dailyBars(sym: string): Promise<Bar[]> {
   if (isRemote(sym)) return fetchBars(sym, '1d');
-  const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(sym)}&interval=1d&limit=300`);
+  const r = await fetch(`${binanceApi}/klines?symbol=${encodeURIComponent(sym)}&interval=1d&limit=300`);
   if (!r.ok) throw Error(`klines ${r.status}`);
   return ((await r.json()) as string[][]).map(k => ({ time: +k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
 }

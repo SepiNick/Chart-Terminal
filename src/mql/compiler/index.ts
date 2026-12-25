@@ -1,5 +1,5 @@
 // MQL4/MQL5 → JS compiler: preprocess → parse → codegen. See contract.ts for the generated-code conventions.
-import { MqlArray, MqlError, makeRef, type CompileResult, type CompiledProgram, type Diagnostic, type Dialect, type OutParams, type Rt } from '../contract.ts';
+import { MqlArray, MqlError, makeRef, mqlProgramKind, type CompileResult, type CompiledProgram, type Diagnostic, type Dialect, type OutParams, type Rt } from '../contract.ts';
 import { preprocess } from './preprocess.ts';
 import { parse } from './parser.ts';
 import { generate } from './codegen.ts';
@@ -26,9 +26,11 @@ export function compile(mainPath: string, files: Record<string, string>, opts: C
   const errors = pp.errors, warnings = pp.warnings;
   if (!errors.length) for (const t of pp.toks) if (t.t === 'id' && UNSAFE.test(t.v)) errors.push({ file: t.file, line: t.line, col: t.col, msg: `'${t.v}' is not allowed in scripts` });
   let js: string | undefined;
+  let kind: CompileResult['kind'];
   if (!errors.length) {
     const decls = parse(pp.toks, [...opts.builtinStructs, ...opts.builtinClasses], errors);
     if (!errors.length) {
+      kind = mqlProgramKind(new Set(decls.flatMap(d => d.k === 'func' && !d.cls && d.body ? [d.name] : [])), pp.props, dialect);
       js = generate(decls, { dialect, outParams: opts.outParams, builtinStructs: opts.builtinStructs, builtinClasses: opts.builtinClasses, props: pp.props }, errors, warnings);
       if (!errors.length) {
         try { new Function('rt', 'MqlArray', 'ref', 'MqlError', js) }
@@ -37,7 +39,7 @@ export function compile(mainPath: string, files: Record<string, string>, opts: C
     }
   }
   const errs = dedupe(errors);
-  return { ok: errs.length === 0, js: errs.length ? undefined : js, errors: errs, warnings: dedupe(warnings), dialect };
+  return { ok: errs.length === 0, js: errs.length ? undefined : js, errors: errs, warnings: dedupe(warnings), dialect, kind: errs.length ? undefined : kind };
 }
 
 /** Browser globals a script must never reach: its code runs with these names bound to undefined (defence in depth next to the compiler's name checks). */

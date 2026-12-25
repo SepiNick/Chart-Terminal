@@ -2,6 +2,7 @@
 import { STANDALONE_WHY, isStandalone, serverFetch, serverSocket } from './servers.ts';
 import { ofTfLabel, ofTfName, parseOfTf } from './orderflow/tfbars.ts';
 import { hubBar, hubTickers, setStarters } from './livehub.ts';
+import { binanceApi as API, binanceSocket as WS, relayOrigin } from './binance-data.ts';
 export interface Bar { time: number; open: number; high: number; low: number; close: number; volume: number }
 
 /**
@@ -10,12 +11,10 @@ export interface Bar { time: number; open: number; high: number; low: number; cl
  */
 export const barHooks: { fetch: (sym: string, tf: string, endTime?: number) => Promise<Bar[]> | null; stream: (sym: string, tf: string, onBar: (b: Bar) => void) => (() => void) | null }[] = [];
 
-const API = 'https://data-api.binance.vision/api/v3';
-const WS = 'wss://data-stream.binance.vision';
-
 /** Default interval buttons. Any `<n><s|m|h|d|w|M>` works; non-Binance intervals are aggregated client-side. */
 export const TFS = ['1s', '1m', '3m', '5m', '15m', '30m', '45m', '1h', '2h', '3h', '4h', '6h', '12h', '1d', '3d', '1w', '1M'];
 const NATIVE = ['1s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M'];
+const NATIVE_FUTURES = NATIVE.slice(1);
 const UNIT: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800, M: 2592000 };
 export const validTf = (tf: string) => /^\d+[smhdwM]$/.test(tf) && +tf.slice(0, -1) > 0;
 // orderflow: activity intervals (100T, R10, REV5, D500) are built from trades in src/orderflow; they count as 1 s for spacing.
@@ -32,10 +31,10 @@ export function parseTf(s: string): string | null {
   return validTf(tf) ? tf : null;
 }
 /** Native interval to build `tf` from, and how many of them make one bar. */
-function baseOf(tf: string): { base: string; n: number } {
-  if (NATIVE.includes(tf)) return { base: tf, n: 1 };
+function baseOf(tf: string, intervals = NATIVE): { base: string; n: number } {
+  if (intervals.includes(tf)) return { base: tf, n: 1 };
   const sec = tfSeconds(tf);
-  const base = [...NATIVE].reverse().find(b => b.at(-1) !== 'M' && sec % tfSeconds(b) === 0) ?? '1m';
+  const base = [...intervals].reverse().find(b => b.at(-1) !== 'M' && sec % tfSeconds(b) === 0) ?? '1m';
   return { base, n: sec / tfSeconds(base) };
 }
 // Weeks are anchored to Monday (epoch day 0 was a Thursday), like exchange weekly candles.
@@ -95,21 +94,30 @@ function streamRemote(sym: string, tf: string, onBar: (b: Bar) => void): () => v
   };
 }
 
-async function fetchNative(symbol: string, tf: string, endTime?: number): Promise<Bar[]> {
+/** Contracts with a reversible USD-M symbol mapping use the same live relay on both platforms. */
+export function relayFuturesContract(symbol: string, tf: string, origin = relayOrigin): string | undefined {
+  if (!origin || !validTf(tf) || tfSeconds(tf) % 60 !== 0) return undefined;
+  const match = /^BINANCEUSDM:([A-Z0-9]{1,24})_(USDT|USDC)\.P$/.exec(symbol);
+  return match ? match[1] + match[2] : undefined;
+}
+
+async function fetchNative(api: string, symbol: string, tf: string, endTime?: number): Promise<Bar[]> {
   const q = new URLSearchParams({ symbol, interval: tf, limit: '1000' });
   if (endTime) q.set('endTime', String(endTime));
-  const r = await fetch(`${API}/klines?${q}`);
-  const j = await r.json();
-  if (!r.ok) throw Error(j.msg || String(r.status));
+  const r = await fetch(`${api}/klines?${q}`);
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !Array.isArray(j)) throw Error(j?.msg || `Market history unavailable (HTTP ${r.status})`);
   return j.map(k2bar);
 }
 export async function fetchBars(symbol: string, tf: string, endTime?: number): Promise<Bar[]> {
   for (const h of barHooks) { const r = h.fetch(symbol, tf, endTime); if (r) return r }
-  if (isRemote(symbol)) return fetchRemote(symbol, tf, endTime);
+  const future = relayFuturesContract(symbol, tf);
+  if (isRemote(symbol) && !future) return fetchRemote(symbol, tf, endTime);
   if (symbol.startsWith('BINANCE:')) symbol = symbol.slice(8);
-  const { base, n } = baseOf(tf);
-  if (n === 1) return fetchNative(symbol, tf, endTime);
-  const raw = await fetchNative(symbol, base, endTime);
+  const { base, n } = baseOf(tf, future ? NATIVE_FUTURES : NATIVE);
+  const api = future ? `${relayOrigin}/fapi/v1` : API;
+  if (n === 1) return fetchNative(api, future ?? symbol, tf, endTime);
+  const raw = await fetchNative(api, future ?? symbol, base, endTime);
   const out = aggregate(raw, tfSeconds(tf));
   return out.length > 1 && raw[0].time !== out[0].time ? out.slice(1) : out; // drop a partial first bucket
 }
@@ -121,9 +129,10 @@ export function streamBars(symbol: string, tf: string, onBar: (b: Bar) => void):
   return hubBar(symbol, tf, onBar, () => rawBars(symbol, tf, onBar));
 }
 function rawBars(symbol: string, tf: string, onBar: (b: Bar) => void): () => void {
-  if (isRemote(symbol)) return streamRemote(symbol, tf, onBar);
+  const future = relayFuturesContract(symbol, tf);
+  if (isRemote(symbol) && !future) return streamRemote(symbol, tf, onBar);
   if (symbol.startsWith('BINANCE:')) symbol = symbol.slice(8);
-  const { base, n } = baseOf(tf), sec = tfSeconds(tf);
+  const { base, n } = baseOf(tf, future ? NATIVE_FUTURES : NATIVE), sec = tfSeconds(tf);
   let parts = new Map<number, Bar>(), cur = -1;
   const emit = n === 1 ? onBar : (b: Bar) => {
     const t = bucket(b.time, sec);
@@ -134,9 +143,15 @@ function rawBars(symbol: string, tf: string, onBar: (b: Bar) => void): () => voi
   };
   let sock: WebSocket | null = null, alive = true;
   const connect = () => {
-    sock = new WebSocket(`${WS}/ws/${symbol.toLowerCase()}@kline_${base}`);
+    const stream = `${(future ?? symbol).toLowerCase()}@kline_${base}`;
+    const connection = new WebSocket(future ? `${WS}/futures/market/ws` : `${WS}/ws/${stream}`);
+    sock = connection;
+    if (future) connection.onopen = () => {
+      if (alive) connection.send(JSON.stringify({ method: 'SUBSCRIBE', params: [stream], id: 1 }));
+    };
     sock.onmessage = e => {
       const k = JSON.parse(e.data).k;
+      if (!k) return;
       emit({ time: k.t / 1000, open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v });
     };
     sock.onclose = () => { if (alive) setTimeout(() => alive && connect(), 3000) };

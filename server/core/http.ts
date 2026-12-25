@@ -72,7 +72,15 @@ const SECURITY_HEADERS: Record<string, string> = { 'x-content-type-options': 'no
 // except the Binance public market-data hosts the client reads directly. Applied to the HTML only.
 // CT_BUG_REPORT_URL: the bug-report receiver (bugreport-worker/), so the page may post reports to it.
 const BUG_ORIGIN = (() => { try { const u = new URL(process.env.CT_BUG_REPORT_URL ?? ''); return u.protocol === 'https:' ? ` ${u.origin}` : '' } catch { return '' } })();
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision" + BUG_ORIGIN + "; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const MARKET_ORIGINS = (() => {
+  try {
+    const url = new URL(process.env.CT_MARKET_DATA_URL ?? '');
+    return url.protocol === 'https:' ? ` ${url.origin} wss://${url.host}` : '';
+  } catch {
+    return '';
+  }
+})();
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision" + BUG_ORIGIN + MARKET_ORIGINS + "; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 function serveStatic(c: Ctx): boolean {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return false;
   let p: string; try { p = normalize(decodeURIComponent(c.url.pathname)) } catch { throw new HttpError(400, 'Bad path') }

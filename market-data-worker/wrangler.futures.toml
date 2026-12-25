@@ -1,0 +1,9 @@
+name = "chart-terminal-futures-direct"
+main = "futures-service.js"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[placement]
+region = "aws:eu-central-1"

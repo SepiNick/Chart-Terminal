@@ -13,6 +13,7 @@ import { LIB_NAMES } from './pine/lib/index.ts';
 import type { PineValue } from './pine/types.ts';
 import type { CompileResult } from './mql/contract.ts';
 import { compileMql } from './mql/engine.ts';
+import { readMqlSource } from './mql/source-file.ts';
 import { NEW_MQL4_EA, NEW_MQL5_EA, NEW_MQL5_INDICATOR } from './mql/templates.ts';
 import { NEW_NT_STRATEGY, NEW_NT_INDICATOR } from './ninja/templates.ts';
 import { compileNinja } from './ninja/engine.ts';
@@ -33,7 +34,8 @@ export interface PineHost {
 const scripts = store.get<Record<string, Script>>('scripts', {});
 let editingId = store.get<string>('pineEditing', '');
 let editor: PineEditor | null = null;
-let host: PineHost;
+type ExpertHost = PineHost & { activate(p: ChartPane): void };
+let host: ExpertHost;
 const save = () => store.set('scripts', scripts);
 /** The one script store (Pine, MQL, NinjaScript and Python scripts share it): pyui.ts reads and saves through these so the two never overwrite each other. */
 export const allScripts = () => scripts;
@@ -65,7 +67,7 @@ function newScript(src: string, name?: string, lang?: Lang): Script {
 const compileCache = new Map<string, CompileResult>();
 /** All installed MQL sources keyed by file name (what #include resolves against). */
 function mqlFiles(override?: { id: string; src: string }): Record<string, string> {
-  const files: Record<string, string> = {};
+  const files: Record<string, string> = Object.create(null);
   for (const s of Object.values(scripts)) if (isMql(langOf(s))) files[s.name] = override?.id === s.id ? override.src : s.src;
   return files;
 }
@@ -148,6 +150,56 @@ export function sourceFor(id: string, prec: number): ScriptSource | null {
 }
 export const compileById = (id: string) => compileMqlScript(id);
 
+/** Install the whole batch before compiling so includes and custom indicators can resolve. */
+async function openExperts(files: File[], pane: ChartPane | undefined) {
+  const errors: string[] = [];
+  const imported = new Map<string, Script>();
+  const sources = await Promise.allSettled(files.map(async file => {
+    if (/\.ex[45]$/i.test(file.name)) throw new Error('Choose the .mq4 or .mq5 source file');
+    if (!/\.mq[45h]$/i.test(file.name)) throw new Error('Choose an .mq4, .mq5 or .mqh file');
+    return readMqlSource(file);
+  }));
+  sources.forEach((result, i) => {
+    const name = files[i].name;
+    if (result.status === 'rejected') { errors.push(`${name} — ${result.reason.message}`); return }
+    const existing = Object.values(scripts).find(s => isMql(langOf(s)) && s.name.toLowerCase() === name.toLowerCase());
+    if (existing && existing.src !== result.value) {
+      errors.push(`${name} — a different file with this name is installed. Use Install in the editor to replace it.`);
+      return;
+    }
+    const script = existing ?? newScript(result.value, name);
+    imported.set(script.id, script);
+  });
+
+  const experts: Script[] = [];
+  let failed: Script | undefined;
+  for (const script of imported.values()) {
+    if (langOf(script) === 'mqh') continue;
+    const result = compileMqlScript(script.id);
+    if (!result.ok) {
+      const error = result.errors[0];
+      errors.push(`${script.name} — ${error ? `${error.file}:${error.line} ${error.msg}` : 'Compilation failed'}`);
+      failed ??= script;
+    } else if (result.kind === 'expert') experts.push(script);
+  }
+
+  if (experts.length && pane && host.panes().includes(pane)) {
+    const refs = pane.cfg.scripts ?? [];
+    const additions = experts.filter(s => !refs.some(ref => ref.id === s.id)).map(s => ({ id: s.id, inputs: {} }));
+    host.activate(pane);
+    if (additions.length) host.applyCfg(pane, { scripts: [...refs, ...additions] }, 'add expert');
+    else pane.build();
+    open(experts[0].id);
+    host.showTab('tester');
+    toast(additions.length ? 'Expert added to chart for simulation' : 'Expert already on chart');
+  } else if (imported.size) {
+    const selected = failed ?? imported.values().next().value;
+    if (selected) { open(selected.id); host.showTab('pine') }
+    if (!errors.length) toast(experts.length ? 'Expert installed. Open a chart to add it.' : 'MQL files installed. Select an Expert Advisor to run it.');
+  }
+  for (const error of errors) toast(error, 7500);
+}
+
 // ---------- NinjaScript (C#) compilation: every installed .cs file is compiled together ----------
 const ntCache = new Map<string, NtCompileResult>();
 /** First Indicator/Strategy class declared in a .cs source — the one a chart runs. */
@@ -161,8 +213,46 @@ export function compileNinjaScripts(override?: { id: string; src: string }): NtC
   return r;
 }
 
-export function initPineUI(h: PineHost) {
+export function initPineUI(h: ExpertHost) {
   host = h;
+  const expertInput = $<HTMLInputElement>('#expertImport');
+  let pickerPane: ChartPane | undefined;
+  $('#openExpert').onclick = () => { pickerPane = host.active(); expertInput.click() };
+  expertInput.onchange = () => {
+    const files = Array.from(expertInput.files ?? []);
+    expertInput.value = '';
+    if (files.length) void openExperts(files, pickerPane);
+  };
+  const grid = $('#grid');
+  let dropCell: HTMLElement | null = null;
+  const highlight = (cell: HTMLElement | null) => {
+    if (cell === dropCell) return;
+    dropCell?.classList.remove('expert-drop');
+    dropCell = cell;
+    dropCell?.classList.add('expert-drop');
+  };
+  const targetPane = (e: DragEvent) => {
+    const cell = (e.target as Element | null)?.closest('.cell');
+    return host.panes().find(p => p.cell === cell);
+  };
+  grid.addEventListener('dragover', e => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    const pane = targetPane(e);
+    e.dataTransfer.dropEffect = pane ? 'copy' : 'none';
+    highlight(pane?.cell ?? null);
+  });
+  grid.addEventListener('dragleave', e => {
+    if (!e.relatedTarget || !grid.contains(e.relatedTarget as Node)) highlight(null);
+  });
+  grid.addEventListener('drop', e => {
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (!files.length) return;
+    e.preventDefault();
+    highlight(null);
+    const pane = targetPane(e);
+    if (pane) void openExperts(files, pane);
+  });
   const mount = () => {
     if (editor) return;
     const s = scripts[editingId];

@@ -2,7 +2,7 @@
 // Importing this module loads nothing: the script bundle is fetched the first time an Android request needs it.
 import { CATALOG } from './catalog.ts';
 import { DEFAULT_EXCHANGES, createCcxtApp, exchangeIds, ID_RE, setExtra, type CcxtApp, type CcxtEx } from './ccxtapp.ts';
-import { barHooks, isRemote, setAppSource, splitSym } from '../data.ts';
+import { barHooks, isRemote, relayFuturesContract, setAppSource, splitSym } from '../data.ts';
 import { isStandalone } from '../servers.ts';
 import { bundledOrigin } from '../standalone.ts';
 
@@ -56,12 +56,12 @@ export const ccxtOf = (ex: string, ids = exchangeIds(ls())) => (ids.includes(ex)
 export function ccxtBarHooks(a: () => CcxtApp, active: () => boolean, owns: (ex: string) => string | null) {
   return {
     fetch: (sym: string, tf: string, end?: number) => {
-      if (!active() || !isRemote(sym)) return null;
+      if (!active() || !isRemote(sym) || relayFuturesContract(sym, tf)) return null;
       const { exchange, symbol } = splitSym(sym), id = owns(exchange);
       return id ? a().bars(id, symbol, tf, end) : null;
     },
     stream: (sym: string, tf: string, onBar: Parameters<CcxtApp['stream']>[3]) => {
-      if (!active() || !isRemote(sym)) return null;
+      if (!active() || !isRemote(sym) || relayFuturesContract(sym, tf)) return null;
       const { exchange, symbol } = splitSym(sym), id = owns(exchange);
       return id ? a().stream(id, symbol, tf, onBar) : null;
     },

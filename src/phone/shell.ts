@@ -33,6 +33,7 @@ const hit = (sel: string) => () => document.querySelector<HTMLElement>(sel)?.cli
 const chartItems = (): MenuItem[] => [
   { head: 'Chart' },
   { label: 'Indicators', icon: 'ƒx', action: hit('#indBtn') },
+  { label: 'Open Expert…', action: hit('#openExpert') },
   { label: 'Chart type', icon: '🕯', hint: '›', action: hit('#typeBtn') },
   { label: 'Compare or add symbol', icon: '⊕', action: hit('#cmpBtn') },
   { label: 'Templates', icon: '▤', action: hit('#tplBtn') },

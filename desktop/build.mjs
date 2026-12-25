@@ -29,6 +29,7 @@ await build({ entryPoints: [join(root, 'src', 'winplace.ts')], outfile: join(app
 
 // The bug-report receiver address (VITE_BUG_REPORT_URL, also baked into the client) for the bundled server's CSP.
 if (process.env.VITE_BUG_REPORT_URL) writeFileSync(join(app, 'bugreport.json'), JSON.stringify({ url: process.env.VITE_BUG_REPORT_URL }));
+if (process.env.VITE_MARKET_DATA_URL) writeFileSync(join(app, 'market-data.json'), JSON.stringify({ url: process.env.VITE_MARKET_DATA_URL }));
 
 mkdirSync(join(here, 'build'), { recursive: true });
 cpSync(join(root, 'public', 'icon-512.png'), join(here, 'build', 'icon.png'));

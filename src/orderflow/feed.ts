@@ -4,8 +4,8 @@ import { isRemote, serverJson, splitSym } from '../data.ts';
 import { serverSocket as openSocket } from '../servers.ts';
 import type { BookSnap, Print } from './model.ts';
 import { api, serverMode } from '../sync.ts';
+import { binanceApi as API, binanceSocket as WS } from '../binance-data.ts';
 
-const API = 'https://data-api.binance.vision/api/v3', WS = 'wss://data-stream.binance.vision';
 const bin = (s: string) => s.replace(/^BINANCE:/, '');
 export const hasOrderFlow = (sym: string) => !/^FX:/.test(sym) && !/[/*+\-()]/.test(sym);
 type Agg = { p: string; q: string; T: number; m: boolean; a: number };

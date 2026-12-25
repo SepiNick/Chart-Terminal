@@ -2,7 +2,7 @@
 // (OnCalculate / start + IndicatorCounted) and scripts (OnStart). Results are converted to the Pine Outputs shape so the
 // chart renders them with the same code path.
 import type { Bar } from '../data.ts';
-import { MqlArray, MqlError, type CompiledProgram, type Env, type BrokerView, type ChartObject, type PlotProps, type Dialect, type CompileResult, type Rt } from './contract.ts';
+import { MqlArray, MqlError, mqlProgramKind, type CompiledProgram, type Env, type BrokerView, type ChartObject, type PlotProps, type Dialect, type CompileResult, type Rt, type MqlKind } from './contract.ts';
 import { compile, instantiate } from './compiler/index.ts';
 import { installStd, STD_OUT_PARAMS, STD_STRUCTS, STD_CLASSES, NATIVE_INCLUDES } from './lib/index.ts';
 import { installTrade, MtBroker, TRADE_OUT_PARAMS, TRADE_STRUCTS, TRADE_CLASSES, TRADE_INCLUDES } from './trade/index.ts';
@@ -11,6 +11,7 @@ import { sources, tfToSec } from './lib/util.ts';
 import type { CustomFactory, Feed } from './lib/indicators.ts';
 import type { Outputs, Plot, Drawing2, ScriptInput } from '../pine/interp.ts';
 import type { Trade } from '../pine/strategy.ts';
+import { installTesterTimer } from './tester-timer.ts';
 
 /** iCustom / file name → lookup key: last path segment, no extension, case-insensitive ("Examples\\MACD.ex5" → "macd"). */
 const customKey = (s: string) => s.split(/[\\/]+/).pop()!.replace(/\.(mq[45]|ex[45])$/i, '').toLowerCase();
@@ -40,7 +41,6 @@ export function compileMql(mainPath: string, files: Record<string, string>, stac
   return r;
 }
 
-type MqlKind = 'expert' | 'indicator' | 'script';
 type TickModel = 'open' | 'ohlc' | 'close';
 export interface MqlRunOpts {
   dialect: Dialect; symbol: string; tfSec: number; digits: number; spreadPoints: number;
@@ -75,20 +75,12 @@ function buffersFor(type: number): [number, boolean] {
   }
 }
 
-function detectKind(p: CompiledProgram, dialect: Dialect): MqlKind {
-  const h = p.handlers, props = p.props;
-  if (h.OnCalculate || props.indicator_chart_window || props.indicator_separate_window || props.indicator_buffers != null) return 'indicator';
-  if (h.OnTick) return 'expert';
-  if (h.OnStart) return 'script';
-  if (dialect === 'mql4' && h.start) return props.show_inputs || props.script_show_inputs ? 'script' : 'expert';
-  return 'script';
-}
-
 export function runMql(js: string, bars: Bar[], o: MqlRunOpts): MqlRun {
   const t0 = performance.now();
   const point = 10 ** -o.digits, n = bars.length;
   const logs: MqlRun['logs'] = [];
   let cur = n - 1, price = bars[n - 1]?.close ?? 0, stopped = false;
+  let eventMs: number | undefined;
   // The current bar is exposed as it looks at the current tick: no lookahead into its final high/low/close.
   const view: Bar[] = bars.map(b => ({ ...b }));
   const reveal = (i: number, p: number, first: boolean) => {
@@ -99,7 +91,7 @@ export function runMql(js: string, bars: Bar[], o: MqlRunOpts): MqlRun {
   const account = { balance: 10000, leverage: 100, hedging: o.dialect === 'mql4', currency: 'USD', contractSize: 1, commissionPerLot: 0, minLot: 0.001, lotStep: 0.001, maxLot: 1000, stopLevelPoints: 0, ...o.account };
   const env: Env = {
     dialect: o.dialect, bars: view, cur: () => cur, price: () => price, symbol: o.symbol, tfSec: o.tfSec, digits: o.digits, point, spreadPoints: o.spreadPoints,
-    now: () => view[cur]?.time ?? 0, barsFor: (s, tf) => (o.barsFor?.(s, tf) ?? []),
+    now: () => eventMs === undefined ? view[cur]?.time ?? 0 : Math.floor(eventMs / 1000), barsFor: (s, tf) => (o.barsFor?.(s, tf) ?? []),
     log: (level, msg) => { if (logs.length < 2000) logs.push({ level, msg, bar: cur }) },
     objects: new Map<string, ChartObject>(), buffers: new Map(), plots: new Map<number, PlotProps>(),
     indicator: { levels: [] }, stop: () => { stopped = true }, account, files: new Map(),
@@ -107,6 +99,7 @@ export function runMql(js: string, bars: Bar[], o: MqlRunOpts): MqlRun {
   const rt: Rt = {};
   installStd(rt, env);
   installTrade(rt, env);
+  const timer = installTesterTimer(rt, o.dialect, () => eventMs ?? Math.round(env.now() * 1000));
   wireCustom(rt, env);
   const prog = instantiate(js, rt);
   for (const [k, v] of Object.entries(o.inputs ?? {})) {
@@ -114,12 +107,17 @@ export function runMql(js: string, bars: Bar[], o: MqlRunOpts): MqlRun {
     const opt = typeof v === 'string' ? def?.options?.find(x => x.name === v) : undefined;   // enum inputs come back from the dialog as names
     prog.setInput(k, opt ? opt.value : v);
   }
-  const kind = detectKind(prog, o.dialect), h = prog.handlers;
+  const h = prog.handlers, kind = mqlProgramKind(new Set(Object.keys(h)), prog.props, o.dialect);
   const broker = rt.__broker as BrokerView;
   const equity: number[] = [];
   let error: string | undefined;
   const call = (name: keyof CompiledProgram['handlers'], ...args: unknown[]) => { const f = h[name]; return f ? f(...args) : undefined };
   try {
+    if (kind === 'expert' && h.OnTimer && n) {
+      cur = 0;
+      price = bars[0].open;
+      view[0] = { ...view[0], high: price, low: price, close: price, volume: 0 };
+    }
     const init = call('OnInit') ?? call('init');
     if (typeof init === 'number' && init !== 0) throw new MqlError(`OnInit failed with code ${init}`);
     if (kind === 'indicator') runIndicator();
@@ -151,8 +149,26 @@ export function runMql(js: string, bars: Bar[], o: MqlRunOpts): MqlRun {
         call('OnTrade');
       }
     };
+    const dispatchTimers = (through: number) => {
+      if (!h.OnTimer) return;
+      timer.dispatch(through, () => stopped, due => {
+        eventMs = due;
+        try {
+          mb.atEventTime(Math.floor(due / 1000), () => {
+            call('OnTimer');
+            drain();
+          });
+        } finally {
+          eventMs = undefined;
+        }
+      });
+    };
     for (let i = 0; i < n && !stopped; i++) {
       const b = bars[i];
+      const tickMs = Math.round(b.time * 1000);
+      // Events before the opening quote still see the previous bar and quote.
+      if (i > 0) dispatchTimers(tickMs - 1);
+      if (stopped) break;
       const ticks = model === 'open' ? [b.open] : model === 'close' ? [b.close] : b.close >= b.open ? [b.open, b.low, b.high, b.close] : [b.open, b.high, b.low, b.close];
       cur = i;
       ticks.forEach((p, k) => {
@@ -162,6 +178,7 @@ export function runMql(js: string, bars: Bar[], o: MqlRunOpts): MqlRun {
         drain();
         call('OnTick') ?? call('start');
         drain();
+        if (k === 0) dispatchTimers(tickMs);
       });
       equity[i] = broker.equity();
     }

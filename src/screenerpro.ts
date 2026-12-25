@@ -1,6 +1,7 @@
 // Screener Pro: a full-screen crypto screener with filter chips (exchange, symbol type, currencies, ranges), tabs of columns and
 // saved presets. It sits beside the classic screener in the Market panel, which is unchanged.
 import { fetch24h, fetchBars, fetchExchanges, serverJson, type Bar } from './data.ts';
+import { binanceApi } from './binance-data.ts';
 import { esc, fmtVol, calcPrec, store, toast } from './store.ts';
 import { isStandalone } from './servers.ts';
 import { CATALOG } from './providers/catalog.ts';
@@ -48,7 +49,7 @@ const colsOf = (): ColKey[] => (S.tab === 'custom' ? S.cols : TAB_COLS[S.tab]);
 // ---------- data ----------
 async function dailyBars(r: Row): Promise<Bar[]> {
   if (r.ex === 'binance') {
-    const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(r.sym)}&interval=1d&limit=300`);
+    const res = await fetch(`${binanceApi}/klines?symbol=${encodeURIComponent(r.sym)}&interval=1d&limit=300`);
     if (!res.ok) throw Error(`klines ${res.status}`);
     return ((await res.json()) as string[][]).map(k => ({ time: +k[0] / 1000, open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }));
   }

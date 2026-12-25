@@ -3,6 +3,7 @@
 import { ccxtLib, EXCHANGE_IDS } from './ccxtlib.ts';
 import { tfSeconds } from '../src/data.ts';
 import type { Bar } from '../src/data.ts';
+import { relayExchangeData, relaySupportsExchangeStreams } from '../src/exchange-relay.ts';
 
 // The package's default export shape differs between its CJS and ESM builds.
 type Exchange = InstanceType<ReturnType<typeof ccxtLib>['Exchange']>;
@@ -16,14 +17,23 @@ export const isExchange = (id: string) => EXCHANGE_IDS.includes(id);
 
 function restOf(id: string): Exchange {
   let x = rest.get(id);
-  if (!x) { x = new (ccxtLib() as unknown as Record<string, new (o: object) => Exchange>)[id]({ enableRateLimit: true, timeout: 15000 }); rest.set(id, x) }
+  if (!x) {
+    x = new (ccxtLib() as unknown as Record<string, new (o: object) => Exchange>)[id]({ enableRateLimit: true, timeout: 15000 });
+    relayExchangeData(id, x, process.env.CT_MARKET_DATA_URL);
+    rest.set(id, x);
+  }
   return x;
 }
 function proOf(id: string): Exchange | null {
+  if (!relaySupportsExchangeStreams(id, process.env.CT_MARKET_DATA_URL)) return null;
   const P = (ccxtLib().pro as unknown as Record<string, (new (o: object) => Exchange) | undefined>)[id];
   if (!P) return null;
   let x = pro.get(id);
-  if (!x) { x = new P({ enableRateLimit: true }); pro.set(id, x) }
+  if (!x) {
+    x = new P({ enableRateLimit: true });
+    relayExchangeData(id, x, process.env.CT_MARKET_DATA_URL);
+    pro.set(id, x);
+  }
   return x;
 }
 

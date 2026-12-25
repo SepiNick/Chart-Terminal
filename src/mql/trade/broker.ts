@@ -46,6 +46,7 @@ export class MtBroker implements BrokerView {
   private told = new Set<number>();
   private bal: number;
   private tick?: Tick;
+  private eventTime?: number;
   private nOrd = 1;
   private nDeal = 1;
 
@@ -59,7 +60,12 @@ export class MtBroker implements BrokerView {
   get acct() { return this.env.account }
   get bid() { return this.tick ? this.tick.bid : this.env.price?.() ?? 0 }
   get ask() { return this.tick ? this.tick.ask : this.bid + (this.env.spreadPoints ?? 0) * this.env.point }
-  get now() { return this.tick ? this.tick.time : this.env.now?.() ?? 0 }
+  get now() { return this.eventTime ?? this.tick?.time ?? this.env.now?.() ?? 0 }
+  atEventTime(time: number, run: () => void) {
+    const previous = this.eventTime;
+    this.eventTime = time;
+    try { run() } finally { this.eventTime = previous }
+  }
   private get tol() { return this.env.point * 1e-3 }
   balance() { return this.bal }
   pnl(side: Side, vol: number, open: number, close: number) { return money((side === 'buy' ? close - open : open - close) * vol * this.acct.contractSize) }

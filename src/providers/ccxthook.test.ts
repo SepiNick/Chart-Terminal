@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { changeExchange, loadCcxt } from './ccxthook.ts';
+import { relayFuturesContract } from '../data.ts';
+
+test('native USD-M relay keeps spot, dated contracts and activity bars on their own sources', () => {
+  const origin = 'https://market.example';
+  assert.equal(relayFuturesContract('BINANCEUSDM:BTC_USDT.P', '1m', origin), 'BTCUSDT');
+  assert.equal(relayFuturesContract('BINANCEUSDM:BTC_USDC.P', '4h', origin), 'BTCUSDC');
+  for (const [symbol, tf] of [
+    ['BINANCE:BTCUSDT', '1m'], ['BINANCEUSDM:BTC_USDT.F261225', '1m'],
+    ['BINANCEUSDM:BTC_USDT.P', '1s'], ['BINANCEUSDM:BTC_USDT.P', '100T'],
+    ['BINANCEUSDM:BTC_USDT', '1m'],
+  ]) assert.equal(relayFuturesContract(symbol, tf, origin), undefined);
+});
 
 type G = { document?: unknown; ccxtLite?: unknown };
 const g = globalThis as G;

@@ -33,6 +33,15 @@ function bugReportEnv() {
   try { const u = JSON.parse(readFileSync(join(APP, 'bugreport.json'), 'utf8')).url; return typeof u === 'string' ? { CT_BUG_REPORT_URL: u } : {} } catch { return {} }
 }
 
+function marketDataEnv() {
+  try {
+    const { url } = JSON.parse(readFileSync(join(APP, 'market-data.json'), 'utf8'));
+    return typeof url === 'string' ? { CT_MARKET_DATA_URL: url } : {};
+  } catch {
+    return {};
+  }
+}
+
 async function startServer() {
   let saved = 0;
   try { saved = Number(readFileSync(portFile(), 'utf8')) || 0 } catch {}
@@ -42,7 +51,7 @@ async function startServer() {
   console.log(`Chart Terminal: ${origin}, data in ${app.getPath('userData')}`);
   server = utilityProcess.fork(join(APP, 'server', 'index.js'), [], {
     serviceName: 'Chart Terminal server', stdio: 'pipe',
-    env: { ...process.env, PORT: String(port), CT_DATA_DIR: join(app.getPath('userData'), 'data'), CT_DIST_DIR: join(APP, 'dist'), ...bugReportEnv() },
+    env: { ...process.env, PORT: String(port), CT_DATA_DIR: join(app.getPath('userData'), 'data'), CT_DIST_DIR: join(APP, 'dist'), ...bugReportEnv(), ...marketDataEnv() },
   });
   const log = [];
   for (const s of [server.stdout, server.stderr]) s?.on('data', d => { log.push(String(d)); if (log.length > 50) log.shift() });

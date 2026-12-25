@@ -31,6 +31,7 @@ Charts, drawing tools, indicators, your own scripts (Pine, MQL, NinjaScript, Pyt
 **Your own scripts, no extra software needed**
 - **Pine Script** interpreter (v5/v6 subset) with a code editor, autocomplete and a library of ready scripts.
 - **MQL4 / MQL5** compiler and runtime (Expert Advisors and indicators) without installing MetaTrader.
+  Expert Advisors can use `OnTimer` in the Strategy Tester. The tester runs timers on historical time up to the last simulated quote and limits each run to 100,000 timer events.
 - **NinjaScript (C#)** compiler and runtime (indicators and strategies) without installing NinjaTrader.
 - **Python** tab to run your own Python on chart data.
 - Scripts run with a loop budget, with browser globals hidden from them and with a deny-list of dangerous names; they are not run in a separate process, so only run scripts you trust.

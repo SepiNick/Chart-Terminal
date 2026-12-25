@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { compileMql, runMql } from './engine.ts';
 import { NEW_MQL4_EA, NEW_MQL5_EA, NEW_MQL5_INDICATOR } from './templates.ts';
 import { ema } from '../indicators.ts';
+import { readMqlSource } from './source-file.ts';
 
 let seed = 11;
 const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
@@ -16,6 +17,18 @@ const build = (name: string, src: string, extra: Record<string, string> = {}) =>
   assert.ok(r.ok, `${name}: ${r.errors.map(e => `${e.file}(${e.line},${e.col}) ${e.msg}`).join('; ')}`);
   return r;
 };
+
+test('imported MT4 and MT5 experts are identified after resolving their includes', async () => {
+  const source = '#include "Events.mqh"\n';
+  const bytes = Uint8Array.from([255, 254, ...Array.from(source).flatMap(ch => [ch.charCodeAt(0), 0])]);
+  const decoded = await readMqlSource(new File([bytes], 'Imported.mq5'));
+  assert.equal(decoded, source);
+  assert.equal(build('Imported.mq5', decoded, { 'Events.mqh': 'void OnTimer() {}' }).kind, 'expert');
+  assert.equal(build('Legacy.mq4', 'int start() { return 0; }').kind, 'expert');
+  assert.equal(build('Helper.mq5', NEW_MQL5_INDICATOR).kind, 'indicator');
+  assert.equal(build('Utility.mq5', 'void OnStart() {}').kind, 'script');
+  await assert.rejects(readMqlSource(new File([new Uint8Array([0, 1, 0, 2])], 'Binary.mq5')));
+});
 
 test('MQL5 template expert trades through CTrade and iMA handles', () => {
   const r = build('MyExpert.mq5', NEW_MQL5_EA);
@@ -32,6 +45,77 @@ test('MQL4 template expert trades through OrderSend/OrderClose and iRSI', () => 
   assert.equal(run.error, undefined, run.error);
   assert.equal(run.kind, 'expert');
   assert.ok(run.broker!.deals.length > 2, `deals: ${run.broker!.deals.length}`);
+});
+
+test('MQL4 and MQL5 timer-only experts run between quotes, with cancellation and no future prices', () => {
+  const candles = [
+    { time: 100, open: 100, high: 105, low: 98, close: 101, volume: 1 },
+    { time: 160, open: 200, high: 205, low: 198, close: 201, volume: 1 },
+    { time: 220, open: 300, high: 305, low: 298, close: 301, volume: 1 },
+  ];
+  for (const model of ['open', 'ohlc', 'close'] as const) {
+    for (const dialect of ['mql4', 'mql5'] as const) {
+      const r = build(dialect === 'mql4' ? 'Timer.mq4' : 'Timer.mq5', `
+        int calls = 0;
+        int OnInit() { PrintFormat("%d", TimeCurrent()); return EventSetTimer(20) ? 0 : 1; }
+        void OnTimer() {
+          PrintFormat("%d:%.0f", TimeCurrent(), iClose(Symbol(), Period(), 0));
+          if (++calls == 3) EventKillTimer();
+        }
+        void OnDeinit(const int reason) { Print(calls); }
+      `);
+      const run = runMql(r.js!, candles, { ...opts(dialect), tfSec: 60, model });
+      assert.equal(run.error, undefined);
+      assert.equal(run.kind, 'expert');
+      const previous = model === 'open' ? 100 : 101;
+      const current = model === 'close' ? 201 : 200;
+      assert.deepEqual(run.logs.map(x => x.msg), ['100', `120:${previous}`, `140:${previous}`, `160:${current}`, '3']);
+    }
+  }
+});
+
+test('MQL timer cadence can change within a callback and can stop the expert', () => {
+  const input = bars.slice(0, 3).map((b, i) => ({ ...b, time: 100 + i * 2 }));
+  const r = build('FastTimer.mq5', `
+    int calls = 0;
+    int OnInit() {
+      if (EventSetTimer(0)) return 1;
+      EventSetMillisecondTimer(250);
+      return 0;
+    }
+    void OnTimer() {
+      PrintFormat("%d:%d", GetLastError(), TimeCurrent());
+      if (++calls == 1) EventSetTimer(1);
+      if (calls == 3) ExpertRemove();
+    }
+  `);
+  const run = runMql(r.js!, input, { ...opts('mql5'), tfSec: 2, model: 'open' });
+  assert.equal(run.error, undefined);
+  assert.deepEqual(run.logs.map(l => l.msg), ['4003:100', '4003:101', '4003:102']);
+  assert.equal(run.equity.length, 2);
+});
+
+test('orders placed on MQL timer events retain the event timestamp and last quote', () => {
+  const r = build('TimerTrade.mq5', `
+    #include <Trade/Trade.mqh>
+    CTrade trade;
+    int OnInit() { EventSetTimer(20); return 0; }
+    void OnTimer() { trade.Buy(0.01); EventKillTimer(); }
+  `);
+  const run = runMql(r.js!, bars.slice(0, 2), { ...opts('mql5'), model: 'open' });
+  assert.equal(run.error, undefined);
+  assert.equal(run.broker?.deals.length, 1);
+  assert.equal(run.broker?.deals[0].time, bars[0].time + 20);
+  assert.equal(run.broker?.deals[0].price, bars[0].open + 0.0001);
+});
+
+test('a very short timer stops at the backtest event budget', () => {
+  const r = build('TimerBudget.mq5', `
+    int OnInit() { EventSetMillisecondTimer(1); return 0; }
+    void OnTimer() {}
+  `);
+  const run = runMql(r.js!, bars.slice(0, 2), { ...opts('mql5'), model: 'open' });
+  assert.match(run.error ?? '', /Timer event limit exceeded/);
 });
 
 test('MQL5 template indicator fills buffers that match an EMA', () => {

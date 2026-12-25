@@ -3,10 +3,12 @@
 // server/market.ts, which are node-only). Everything the outside world supplies (library, clock, storage) is injected, so
 // the tests need no network. Safe to import in node.
 import { aggregate, bucket, tfSeconds, type Bar, type RemoteMarket } from '../data.ts';
+import { relayExchangeData } from '../exchange-relay.ts';
 
 export interface Market { sym: string; ccxt: string; base: string; quote: string; type: string; active: boolean }
 export interface CcxtEx {
-  has: Record<string, unknown>; timeframes?: Record<string, unknown>; options?: Record<string, unknown>;
+  has: Record<string, unknown>; timeframes?: Record<string, unknown>; options?: Record<string, unknown>; urls?: unknown;
+  fetch?(url: string, method?: string, headers?: Record<string, string>, body?: string): Promise<unknown>;
   loadMarkets(): Promise<Record<string, unknown>>;
   fetchOHLCV(symbol: string, tf: string, since?: number, limit?: number): Promise<(number | undefined)[][]>;
   fetchTickers?(): Promise<Record<string, { symbol?: string; last?: number; percentage?: number; quoteVolume?: number }>>;
@@ -57,6 +59,7 @@ export function createCcxtApp(d: AppDeps) {
     if (!p) {
       p = d.ctor(id).then(C => {
         const x = new C({ enableRateLimit: true, timeout: 15000 });
+        relayExchangeData(id, x);
         const t = LOAD_TYPES[id];
         if (t && x.options && Array.isArray(x.options['fetchMarkets'])) x.options['fetchMarkets'] = t;   // only where the option is a list
         return x;
