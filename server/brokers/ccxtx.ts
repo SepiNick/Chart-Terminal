@@ -7,6 +7,7 @@ import { symOf } from '../ccxt.ts';
 import type { Adapter, Native } from './adapter.ts';
 import { parseSym } from './adapter.ts';
 import { assertTestnetUrl, urlLeaves } from './safety.ts';
+import { brokerRelayConfig, brokerRelayRequest } from './relay.ts';
 
 // Loose view of a CCXT instance: only what this file calls.
 type Fn = (...a: unknown[]) => Promise<unknown>;
@@ -17,6 +18,7 @@ export interface Cx {
   fetch: (url: string, method?: string, headers?: unknown, body?: unknown) => Promise<unknown>;
   client?: (url: string) => unknown;
   loadMarkets: Fn; fetchBalance: Fn; fetchPositions: Fn; fetchOpenOrders: Fn; fetchOrder: Fn; fetchMyTrades: Fn; fetchTicker: Fn;
+  fetchCurrencies?: Fn; loadTimeDifference?: Fn;
   createOrder: Fn; fetchClosedOrders?: Fn; cancelOrder: Fn; editOrder: Fn; watchOrders?: Fn; close?: () => Promise<void> | void;
   [k: string]: unknown;
 }
@@ -30,7 +32,7 @@ export const make = { exchange: (id: string, opts: object): Cx => new (ccxtLib()
  * Sandbox mode + allow-list on every base URL, every REST request and every WebSocket. Returns the hosts.
  * Binance USDⓈ-M: CCXT 4.5 refuses signed calls to the old futures testnet and points to Binance demo trading instead.
  */
-export function lockToTestnet(x: Cx): string[] {
+export function lockToTestnet(x: Cx, relay?: ReturnType<typeof brokerRelayConfig>): string[] {
   const urls = x.urls as { test?: unknown; demo?: unknown };
   if (x.id === 'binanceusdm') {
     if (!urls.demo || !x.enableDemoTrading) throw Error(`${x.id}: CCXT has no demo trading for this exchange`);
@@ -42,7 +44,16 @@ export function lockToTestnet(x: Cx): string[] {
   const demo = () => x.id === 'okx' && x.headers?.['x-simulated-trading'] === '1';
   const hosts = new Set(urlLeaves(x.urls.api).map(u => assertTestnetUrl(x.implodeHostname(u), demo())));
   const f = x.fetch.bind(x);
-  x.fetch = async (url, method, headers, body) => { assertTestnetUrl(url, demo()); return f(url, method, headers, body) };
+  x.fetch = async (url, method = 'GET', headers, body) => {
+    const okxDemo = demo();
+    assertTestnetUrl(url, okxDemo);
+    if (!relay) return f(url, method, headers, body);
+    const routed = brokerRelayRequest(relay, url, method, {
+      ...(headers as Record<string, string> | undefined),
+      ...(okxDemo ? { 'x-simulated-trading': '1' } : {}),
+    });
+    return f(routed.url, method, routed.headers, body);
+  };
   if (typeof x.client === 'function') { const c = x.client.bind(x); x.client = url => { assertTestnetUrl(url, demo()); return c(url) } }
   return [...hosts].sort();
 }
@@ -57,10 +68,21 @@ export function ccxtAdapter(broker: CcxtBroker, market: Market, keys: Keys): Ada
     enableRateLimit: true, timeout: 15000,
     options: {
       defaultType: futures ? 'swap' : 'spot', warnOnFetchOpenOrdersWithoutSymbol: false,
+      ...(broker === 'binance' || broker === 'binanceusdm' ? { adjustForTimeDifference: true } : {}),
       fetchMarkets: { types: futures ? (broker === 'okx' ? ['swap'] : ['linear']) : ['spot'] },
     },
   });
-  const hosts = lockToTestnet(x);
+  const relay = brokerRelayConfig();
+  const hosts = lockToTestnet(x, relay);
+  if (broker === 'bybit' && x.fetchCurrencies && x.loadTimeDifference) {
+    // CCXT queries currencies with a signed request before it loads markets and normally syncs time.
+    const fetchCurrencies = x.fetchCurrencies.bind(x);
+    const syncTime = x.loadTimeDifference.bind(x);
+    x.fetchCurrencies = async (...args) => {
+      await syncTime();
+      return fetchCurrencies(...args);
+    };
+  }
   const names = new Map<string, string>();   // CCXT symbol → the app symbol it was ordered as
   const EX = broker.toUpperCase();
 
@@ -185,7 +207,7 @@ export function ccxtAdapter(broker: CcxtBroker, market: Market, keys: Keys): Ada
       return null;   // Binance testnets have no key-permission endpoint (sapi is mainnet only)
     },
     watch(nudge) {
-      if (!x.has.watchOrders || !x.watchOrders) return () => {};
+      if (relay || !x.has.watchOrders || !x.watchOrders) return () => {};
       let alive = true;
       (async () => {
         while (alive) {

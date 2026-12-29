@@ -19,21 +19,24 @@ function openSocket(host) {
   return { socket, close, clear: () => clearTimeout(timeout) };
 }
 
-async function writeRequest(socket, host, target, headers) {
+async function writeRequest(socket, host, target, headers, method = 'GET', body) {
   if (!target.startsWith('/') || /[\s\u0000-\u001f]/.test(target)) throw new Error('Bad Binance request target');
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) throw new Error('Unsupported request method');
   await socket.opened;
   const writer = socket.writable.getWriter();
   try {
+    const lines = body ? [...headers, `Content-Length: ${body.byteLength}`] : headers;
     await writer.write(Buffer.from(
-      `GET ${target} HTTP/1.1\r\nHost: ${host}\r\n${headers.join('\r\n')}\r\n\r\n`,
+      `${method} ${target} HTTP/1.1\r\nHost: ${host}\r\n${lines.join('\r\n')}\r\n\r\n`,
     ));
+    if (body?.byteLength) await writer.write(body);
   } finally {
     writer.releaseLock();
   }
 }
 
-export async function fetchBinanceFutures(path, query) {
-  const conn = openSocket(API);
+export async function fetchTlsResponse(host, path, query, method = 'GET', requestHeaders = new Headers(), body) {
+  const conn = openSocket(host);
   const parser = new HTTPParser(HTTPParser.RESPONSE);
   parser.maxHeaderSize = HEADER_LIMIT;
   let status = 0, headers = new Headers(), complete = false, size = 0;
@@ -50,9 +53,11 @@ export async function fetchBinanceFutures(path, query) {
   };
   parser[HTTPParser.kOnMessageComplete] = () => { complete = true };
   try {
-    await writeRequest(conn.socket, API, path + query, [
-      'Accept: application/json', 'Accept-Encoding: identity', 'Connection: close',
-    ]);
+    const headersForWire = [...requestHeaders].filter(([key]) => !['accept-encoding', 'connection', 'content-length', 'host'].includes(key));
+    if (!requestHeaders.has('accept')) headersForWire.push(['accept', 'application/json']);
+    await writeRequest(conn.socket, host, path + query, [
+      'Accept-Encoding: identity', 'Connection: close', ...headersForWire.map(([key, value]) => `${key}: ${value}`),
+    ], method, body);
     const reader = conn.socket.readable.getReader();
     try {
       while (!complete) {
@@ -74,14 +79,16 @@ export async function fetchBinanceFutures(path, query) {
       if (value) responseHeaders.set(key, value);
     }
     const encoding = headers.get('Content-Encoding');
-    let body = size ? new Blob(chunks).stream() : null;
-    if (body && encoding && encoding !== 'identity') {
+    let responseBody = size ? new Blob(chunks).stream() : null;
+    if (responseBody && encoding && encoding !== 'identity') {
       if (encoding !== 'gzip' && encoding !== 'deflate') throw new Error('Unsupported Binance encoding');
-      body = body.pipeThrough(new DecompressionStream(encoding));
+      responseBody = responseBody.pipeThrough(new DecompressionStream(encoding));
     }
-    return new Response(body, { status, headers: responseHeaders });
+    return new Response(responseBody, { status, headers: responseHeaders });
   } finally { conn.clear(); conn.close() }
 }
+
+export const fetchBinanceFutures = (path, query) => fetchTlsResponse(API, path, query);
 
 async function websocketHead(socket, key) {
   const reader = socket.readable.getReader();

@@ -45,6 +45,22 @@ test('a CCXT client that stays on mainnet is refused at creation, and every requ
   assert.throws(() => lockToTestnet(make.exchange('kucoin', {})), /no sandbox/);
 });
 
+test('Bybit synchronizes time before the signed currencies lookup', async t => {
+  const original = make.exchange;
+  const calls: string[] = [];
+  let exchange!: Cx;
+  t.mock.method(make, 'exchange', (id: string, opts: object) => {
+    exchange = original(id, opts);
+    exchange.loadTimeDifference = async () => { calls.push('clock') };
+    exchange.fetchCurrencies = async () => { calls.push('currencies') };
+    return exchange;
+  });
+  const adapter = ccxtAdapter('bybit', 'futures', { apiKey: 'key', secret: 'secret' });
+  await exchange.fetchCurrencies!();
+  assert.deepEqual(calls, ['clock', 'currencies']);
+  adapter.close();
+});
+
 test('scrub removes signed URLs, keys and token-like strings from errors', () => {
   const key = 'vmPUZE6mv9SD5VNHk4HlWFsOr6aKE2zvsw0MuIgwCIPy6utIco14y7Ju91duEh8A';
   const s = scrub(Error(`binance GET https://testnet.binance.vision/api/v3/account?timestamp=1&signature=abcdef0123 401 {"msg":"bad key ${key}"} apiKey=SHORTKEY1`), ['SHORTKEY1']);

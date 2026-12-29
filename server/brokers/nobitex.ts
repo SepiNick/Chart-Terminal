@@ -5,6 +5,7 @@ import type { Balance, BrokerFill, BrokerOrder } from '../../src/broker/types.ts
 import type { Adapter, Native } from './adapter.ts';
 import { parseSym } from './adapter.ts';
 import { assertTestnetUrl } from './safety.ts';
+import { brokerRelayConfig, brokerRelayRequest } from './relay.ts';
 
 const NOBITEX_TESTNET = 'https://testnetapiv2.nobitex.ir';
 type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
@@ -21,12 +22,15 @@ const STATUS: Record<string, BrokerOrder['status']> = { Active: 'open', Inactive
 
 export function nobitexAdapter(token: string, fetchFn: FetchFn = fetch as unknown as FetchFn, base = NOBITEX_TESTNET): Adapter {
   const host = assertTestnetUrl(base);
+  const relay = brokerRelayConfig();
   async function call<T>(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<T> {
     const url = base + path;
     assertTestnetUrl(url);
-    const r = await fetchFn(url, {
+    const headers = { authorization: `Token ${token}`, 'content-type': 'application/json', 'user-agent': 'TraderBot/ChartTerminal' };
+    const target = relay ? brokerRelayRequest(relay, url, method, headers) : { url, headers };
+    const r = await fetchFn(target.url, {
       method,
-      headers: { authorization: `Token ${token}`, 'content-type': 'application/json', 'user-agent': 'TraderBot/ChartTerminal' },
+      headers: target.headers,
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(15_000),   // a stalled call would hold the account lock (polls, cancel, close)
     });
